@@ -104,7 +104,7 @@ Dans `firmware/access/`, faire sa propre copie de `../common/local_config.exampl
 
 **Réseau Wokwi :** le réseau public de simulation ne peut pas entrer sur le LAN pour joindre Mosquitto. Pour la démonstration Wokwi distribuée, activer la passerelle privée Wokwi IoT, puis configurer `MQTT_HOST` sur `192.168.1.10`. Si la passerelle privée n’est pas disponible avec la licence utilisée, exécuter le firmware sur les ESP32 physiques du PC 2, ou utiliser la démo Node sur un seul PC.
 
-Sur PC 1, lancer Expo avec `npx expo start --port 8080`. Scanner le QR code sur le smartphone et saisir dans **Réseau** l’adresse `http://192.168.1.10:3000`.
+Sur le PC qui lance Expo, définir `EXPO_PUBLIC_API_URL=http://192.168.1.10:3000` dans `smart-parking/.env` en remplaçant l'adresse par celle du PC Fog. Lancer ensuite `npx expo start --port 8080` et scanner le QR code. L'application utilise cette adresse automatiquement.
 
 ## Câblage
 

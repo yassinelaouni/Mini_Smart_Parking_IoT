@@ -1,5 +1,4 @@
 import Icon from "@expo/vector-icons/MaterialCommunityIcons";
-import { useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -11,7 +10,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { defaultServerUrl, type ParkingState, type Spot, useParking } from "../hooks/use-parking";
 
 import { colors, s } from "../components/parking-styles";
-import { NetworkSettings } from "../components/network-settings";
 
 function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
   if (!live || !summary || summary.horsLigne > 0)
@@ -37,33 +35,7 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
 }
 
 export default function ParkingScreen() {
-  const [url, setUrl] = useState(defaultServerUrl);
-  const [apiKey, setApiKey] = useState("");
-  const [settings, setSettings] = useState(false);
-  const [session, setSession] = useState(0);
-
-  // Une nouvelle connexion repart sans les données du serveur précédent.
-  function connect(address: string, key: string) {
-    setUrl(address);
-    setApiKey(key);
-    setSession(value => value + 1);
-    setSettings(false);
-  }
-
-  return (
-    <>
-      <Dashboard key={session} url={url} apiKey={apiKey} openSettings={() => setSettings(true)} />
-      {settings && (
-        <NetworkSettings url={url} apiKey={apiKey} onSave={connect} onClose={() => setSettings(false)} />
-      )}
-    </>
-  );
-}
-
-type DashboardProps = { url: string; apiKey: string; openSettings: () => void };
-
-function Dashboard({ url, apiKey, openSettings }: DashboardProps) {
-  const { state, connection, error, busy, openBarrier } = useParking(url, apiKey);
+  const { state, connection, error, busy, openBarrier } = useParking(defaultServerUrl(), "");
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
   const canOpen = accessOnline && !busy;
@@ -83,9 +55,6 @@ function Dashboard({ url, apiKey, openSettings }: DashboardProps) {
             <Text style={s.title}>Smart Parking</Text>
             <Text style={s.subtitle}>Tableau de bord</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityLabel="Configurer le réseau" onPress={openSettings} style={s.networkButton}>
-            <Text style={s.networkText}>Réseau</Text>
-          </Pressable>
         </View>
 
         <View style={s.connection}>
