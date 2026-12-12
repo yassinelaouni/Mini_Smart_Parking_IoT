@@ -1,0 +1,311 @@
+{
+  "version": 1,
+  "author": "Groupe 17 - Mini Smart Parking",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-hc-sr04",
+      "id": "sensor1",
+      "top": 0,
+      "left": 300,
+      "attrs": {
+        "distance": "120"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "echoTop1",
+      "top": 70,
+      "left": 300,
+      "attrs": {
+        "value": "1000"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "echoBottom1",
+      "top": 100,
+      "left": 300,
+      "attrs": {
+        "value": "2000"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led10",
+      "top": 0,
+      "left": -230,
+      "attrs": {
+        "color": "green"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r10",
+      "top": 0,
+      "left": -130,
+      "attrs": {
+        "value": "330"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led11",
+      "top": 65,
+      "left": -230,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r11",
+      "top": 65,
+      "left": -130,
+      "attrs": {
+        "value": "330"
+      }
+    },
+    {
+      "type": "wokwi-hc-sr04",
+      "id": "sensor2",
+      "top": 230,
+      "left": 300,
+      "attrs": {
+        "distance": "120"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "echoTop2",
+      "top": 300,
+      "left": 300,
+      "attrs": {
+        "value": "1000"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "echoBottom2",
+      "top": 330,
+      "left": 300,
+      "attrs": {
+        "value": "2000"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led20",
+      "top": 230,
+      "left": -230,
+      "attrs": {
+        "color": "green"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r20",
+      "top": 230,
+      "left": -130,
+      "attrs": {
+        "value": "330"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led21",
+      "top": 295,
+      "left": -230,
+      "attrs": {
+        "color": "red"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r21",
+      "top": 295,
+      "left": -130,
+      "attrs": {
+        "value": "330"
+      }
+    }
+  ],
+  "connections": [
+    [
+      "esp:TX",
+      "$serialMonitor:RX",
+      "",
+      []
+    ],
+    [
+      "esp:RX",
+      "$serialMonitor:TX",
+      "",
+      []
+    ],
+    [
+      "esp:5",
+      "sensor1:TRIG",
+      "blue",
+      []
+    ],
+    [
+      "sensor1:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "sensor1:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "sensor1:ECHO",
+      "echoTop1:1",
+      "purple",
+      []
+    ],
+    [
+      "echoTop1:2",
+      "esp:18",
+      "purple",
+      []
+    ],
+    [
+      "echoTop1:2",
+      "echoBottom1:1",
+      "purple",
+      []
+    ],
+    [
+      "echoBottom1:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:26",
+      "r10:1",
+      "green",
+      []
+    ],
+    [
+      "r10:2",
+      "led10:A",
+      "green",
+      []
+    ],
+    [
+      "led10:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:27",
+      "r11:1",
+      "red",
+      []
+    ],
+    [
+      "r11:2",
+      "led11:A",
+      "red",
+      []
+    ],
+    [
+      "led11:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:19",
+      "sensor2:TRIG",
+      "blue",
+      []
+    ],
+    [
+      "sensor2:VCC",
+      "esp:5V",
+      "red",
+      []
+    ],
+    [
+      "sensor2:GND",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "sensor2:ECHO",
+      "echoTop2:1",
+      "purple",
+      []
+    ],
+    [
+      "echoTop2:2",
+      "esp:23",
+      "purple",
+      []
+    ],
+    [
+      "echoTop2:2",
+      "echoBottom2:1",
+      "purple",
+      []
+    ],
+    [
+      "echoBottom2:2",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:32",
+      "r20:1",
+      "green",
+      []
+    ],
+    [
+      "r20:2",
+      "led20:A",
+      "green",
+      []
+    ],
+    [
+      "led20:C",
+      "esp:GND.1",
+      "black",
+      []
+    ],
+    [
+      "esp:33",
+      "r21:1",
+      "red",
+      []
+    ],
+    [
+      "r21:2",
+      "led21:A",
+      "red",
+      []
+    ],
+    [
+      "led21:C",
+      "esp:GND.1",
+      "black",
+      []
+    ]
+  ],
+  "dependencies": {}
+}

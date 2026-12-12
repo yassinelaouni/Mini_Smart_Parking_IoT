@@ -1,0 +1,27 @@
+{
+  "name": "smart-parking-fog",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Couche Fog du Smart Parking : agregation des places et API REST",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "broker": "node broker.js",
+    "demo": "node run-stack.js",
+    "simulate": "node simulator.js",
+    "legacy": "node legacy-polling.js",
+    "test": "node --test test/integration.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "aedes": "0.51.3",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "mqtt": "^5.10.4",
+    "sql.js": "^1.13.0",
+    "ws": "^8.18.0"
+  }
+}
