@@ -1,0 +1,9 @@
+**/node_modules/
+**/.pio/
+**/.expo/
+**/dist/
+**/storage/
+**/.env
+**/.env.local
+**/local_config.h
+*.log
