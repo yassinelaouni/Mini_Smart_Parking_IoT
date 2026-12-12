@@ -154,19 +154,24 @@ void connectMqtt() {
   if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
   if (millis() - lastAttempt < 2000) return;
   lastAttempt = millis();
+  Serial.printf("MQTT connexion vers %s:%d...\n", MQTT_HOST, MQTT_PORT);
 
   // Le broker signale au Fog une perte de connexion de l'ESP32.
   String id = "access-17-" + bootId;
   String offline = "{\"online\":false,\"barrier\":\"INCONNUE\",\"bootId\":\"" + bootId + "\"}";
   if (mqtt.connect(id.c_str(), STATE, 1, false, offline.c_str())) {
+    Serial.println("MQTT connecte");
     mqtt.subscribe(SUMMARY, 1);
     mqtt.subscribe(COMMAND, 1);
     publishState();
+  } else {
+    Serial.printf("MQTT echec, code = %d\n", mqtt.state());
   }
 }
 
 void setup() {
   Serial.begin(115200);
+  Serial.println("Demarrage du noeud Acces - groupe 17");
   pinMode(LED_G, OUTPUT);
   pinMode(LED_R, OUTPUT);
   ledcSetup(0, 50, 16);
@@ -187,6 +192,14 @@ void setup() {
 }
 
 void loop() {
+  static int lastWifiStatus = -1;
+  int wifiStatus = WiFi.status();
+  if (wifiStatus != lastWifiStatus) {
+    lastWifiStatus = wifiStatus;
+    Serial.printf("Wi-Fi statut = %d (3 = connecte)\n", wifiStatus);
+    if (wifiStatus == WL_CONNECTED)
+      Serial.println("IP ESP32 : " + WiFi.localIP().toString());
+  }
   connectMqtt();
   mqtt.loop();
 
