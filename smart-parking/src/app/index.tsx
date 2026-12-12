@@ -2,27 +2,23 @@ import Icon from "@expo/vector-icons/MaterialCommunityIcons";
 import { useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { defaultServerUrl, type Spot, useParking } from "../hooks/use-parking";
+import { defaultServerUrl, type ParkingState, type Spot, useParking } from "../hooks/use-parking";
 
-const colors = {
-  ink: "#17212B",
-  muted: "#64727F",
-  line: "#E1E7E9",
-  green: "#148653",
-  red: "#D4454C",
-  redSoft: "#FDEFF0",
-  surface: "#FFFFFF",
-  background: "#F8FAF9",
-};
+import { colors, s } from "../components/parking-styles";
+import { NetworkSettings } from "../components/network-settings";
+
+function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
+  if (!live || !summary || summary.horsLigne > 0)
+    return { label: "Indisponible", color: colors.muted };
+  if (summary.full) return { label: "Complet", color: colors.red };
+  return { label: "Places disponibles", color: colors.green };
+}
 
 function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
   const free = spot?.etat === "LIBRE";
@@ -40,57 +36,43 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
   );
 }
 
-export default function Dashboard() {
+export default function ParkingScreen() {
   const [url, setUrl] = useState(defaultServerUrl);
   const [apiKey, setApiKey] = useState("");
-  const [draft, setDraft] = useState(url);
-  const [draftKey, setDraftKey] = useState("");
   const [settings, setSettings] = useState(false);
-  const [configError, setConfigError] = useState("");
-  const { state, connection, error, busy, send } = useParking(url, apiKey);
+  const [session, setSession] = useState(0);
 
+  // Une nouvelle connexion repart sans les données du serveur précédent.
+  function connect(address: string, key: string) {
+    setUrl(address);
+    setApiKey(key);
+    setSession(value => value + 1);
+    setSettings(false);
+  }
+
+  return (
+    <>
+      <Dashboard key={session} url={url} apiKey={apiKey} openSettings={() => setSettings(true)} />
+      {settings && (
+        <NetworkSettings url={url} apiKey={apiKey} onSave={connect} onClose={() => setSettings(false)} />
+      )}
+    </>
+  );
+}
+
+type DashboardProps = { url: string; apiKey: string; openSettings: () => void };
+
+function Dashboard({ url, apiKey, openSettings }: DashboardProps) {
+  const { state, connection, error, busy, openBarrier } = useParking(url, apiKey);
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
   const canOpen = accessOnline && !busy;
   const total = state?.summary.total ?? 2;
   const free = state?.summary.libres ?? 0;
   const occupied = state?.summary.occupees ?? 0;
-  const full = !!state?.summary.full;
-  const unavailable = !live || !!state?.summary.horsLigne;
-  const globalLabel = unavailable ? "Indisponible" : full ? "Complet" : "Places disponibles";
-  const globalTone = unavailable ? colors.muted : full ? colors.red : colors.green;
-  const barrier = state?.access.barrier === "OPEN"
-    ? "Ouverte"
-    : state?.access.barrier === "CLOSED"
-      ? "Fermée"
-      : "Inconnue";
-
-  function openSettings() {
-    setDraft(url);
-    setDraftKey(apiKey);
-    setConfigError("");
-    setSettings(true);
-  }
-
-  function saveSettings() {
-    try {
-      const parsed = new URL(draft.trim());
-      if (
-        !["http:", "https:"].includes(parsed.protocol) ||
-        parsed.username ||
-        parsed.password ||
-        parsed.search ||
-        parsed.hash ||
-        !["", "/"].includes(parsed.pathname)
-      ) throw new Error();
-      setUrl(parsed.origin);
-      setApiKey(draftKey.trim());
-      setSettings(false);
-      setConfigError("");
-    } catch {
-      setConfigError("Saisis une adresse comme http://192.168.21.20:3000");
-    }
-  }
+  const status = parkingStatus(live, state?.summary);
+  const barrier = accessOnline ? state?.access.barrier : "INCONNUE";
+  const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
 
   return (
     <SafeAreaView style={s.safe}>
@@ -123,7 +105,7 @@ export default function Dashboard() {
 
         <View style={s.globalCard}>
           <Text style={s.cardEyebrow}>ÉTAT GLOBAL DU PARKING</Text>
-          <Text style={[s.globalStatus, { color: globalTone }]}>{globalLabel}</Text>
+          <Text style={[s.globalStatus, { color: status.color }]}>{status.label}</Text>
           <View style={s.countRow}>
             <Text style={s.countNumber}>{state ? free : "—"}</Text>
             <Text style={s.countDivider}> / </Text>
@@ -131,7 +113,7 @@ export default function Dashboard() {
           </View>
           <Text style={s.countCaption}>Places libres</Text>
           <View style={s.progressTrack}>
-            <View style={[s.progressFill, { width: `${state ? (free / total) * 100 : 0}%`, backgroundColor: globalTone }]} />
+            <View style={[s.progressFill, { width: `${state ? (free / total) * 100 : 0}%`, backgroundColor: status.color }]} />
           </View>
         </View>
 
@@ -162,15 +144,15 @@ export default function Dashboard() {
           <View style={s.barrierHeading}>
             <View>
               <Text style={s.barrierTitle}>Barrière</Text>
-              <Text style={s.barrierState}>{barrier}</Text>
+              <Text style={s.barrierState}>{barrierLabels[barrier ?? "INCONNUE"]}</Text>
             </View>
-            <Icon name={accessOnline && state?.access.barrier === "OPEN" ? "gate-open" : "gate"} size={24} color={colors.ink} />
+            <Icon name={barrier === "OPEN" ? "gate-open" : "gate"} size={24} color={colors.ink} />
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !canOpen }}
             disabled={!canOpen}
-            onPress={() => { void send("/api/barrier", { action: "OPEN" }); }}
+            onPress={openBarrier}
             style={({ pressed }) => [s.openButton, !canOpen && s.buttonDisabled, pressed && s.buttonPressed]}
           >
             <Text style={s.openButtonText}>{busy ? "Commande en cours…" : "Ouvrir la barrière"}</Text>
@@ -180,94 +162,6 @@ export default function Dashboard() {
         </View>
       </ScrollView>
 
-      <Modal visible={settings} animationType="slide" onRequestClose={() => setSettings(false)}>
-        <SafeAreaView style={s.safe}>
-          <ScrollView contentContainerStyle={s.settingsPage} keyboardShouldPersistTaps="handled">
-            <Text style={s.settingsTitle}>Connexion au Fog</Text>
-            <Text style={s.settingsHelp}>Utilise l’adresse Wi-Fi du PC qui exécute le serveur Fog.</Text>
-            <Text style={s.fieldLabel}>Adresse du serveur</Text>
-            <TextInput
-              accessibilityLabel="Adresse du serveur Fog"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              value={draft}
-              onChangeText={setDraft}
-              style={s.input}
-            />
-            <Text style={s.fieldLabel}>Clé API (si configurée)</Text>
-            <TextInput
-              accessibilityLabel="Clé API"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              value={draftKey}
-              onChangeText={setDraftKey}
-              style={s.input}
-            />
-            {!!configError && <Text style={s.errorText}>{configError}</Text>}
-            <Pressable accessibilityRole="button" onPress={saveSettings} style={s.saveButton}>
-              <Text style={s.saveButtonText}>Connecter</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => setSettings(false)} style={s.cancelButton}>
-              <Text style={s.cancelButtonText}>Annuler</Text>
-            </Pressable>
-          </ScrollView>
-        </SafeAreaView>
-      </Modal>
     </SafeAreaView>
   );
 }
-
-const s = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  page: { width: "100%", maxWidth: 520, alignSelf: "center", paddingHorizontal: 18, paddingTop: 16, paddingBottom: 32, gap: 14 },
-  header: { flexDirection: "row", alignItems: "center", gap: 10 },
-  headerText: { flex: 1 },
-  title: { color: colors.ink, fontSize: 19, fontWeight: "800" },
-  subtitle: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  networkButton: { paddingHorizontal: 10, paddingVertical: 7, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface },
-  networkText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
-  connection: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6, minHeight: 18 },
-  connectionText: { fontSize: 12, fontWeight: "600" },
-  globalCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 18, padding: 19, alignItems: "center", gap: 7 },
-  cardEyebrow: { color: colors.muted, fontSize: 11, fontWeight: "700", letterSpacing: 0.5 },
-  globalStatus: { fontSize: 22, fontWeight: "800" },
-  countRow: { flexDirection: "row", alignItems: "baseline", marginTop: 3 },
-  countNumber: { color: colors.ink, fontSize: 39, fontWeight: "800" },
-  countDivider: { color: colors.muted, fontSize: 23 },
-  countTotal: { color: colors.muted, fontSize: 23, fontWeight: "700" },
-  countCaption: { color: colors.ink, fontSize: 12 },
-  progressTrack: { width: "100%", height: 7, borderRadius: 7, backgroundColor: "#E9EFF0", overflow: "hidden", marginTop: 5 },
-  progressFill: { height: "100%", borderRadius: 7 },
-  placesRow: { flexDirection: "row", gap: 10 },
-  placeCard: { flex: 1, minWidth: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 14, minHeight: 138, alignItems: "center", justifyContent: "center", gap: 5, padding: 10 },
-  placeTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  placeState: { fontSize: 13, fontWeight: "700" },
-  placeId: { color: colors.muted, fontSize: 10 },
-  sectionTitle: { color: colors.ink, textAlign: "right", fontSize: 15, fontWeight: "800", marginTop: 2 },
-  statsRow: { flexDirection: "row", gap: 10 },
-  statCard: { flex: 1, minWidth: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 13, padding: 13, minHeight: 82, justifyContent: "space-between" },
-  statLabel: { color: colors.ink, fontSize: 12 },
-  statValue: { alignSelf: "flex-end", fontSize: 25, fontWeight: "800" },
-  barrierCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 15, padding: 14, gap: 12 },
-  barrierHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  barrierTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
-  barrierState: { color: colors.muted, fontSize: 12, marginTop: 3 },
-  openButton: { minHeight: 43, backgroundColor: colors.green, borderRadius: 22, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  openButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
-  buttonDisabled: { opacity: 0.45 },
-  buttonPressed: { opacity: 0.8 },
-  barrierHint: { color: colors.muted, textAlign: "center", fontSize: 11 },
-  errorBox: { backgroundColor: colors.redSoft, borderRadius: 10, padding: 10 },
-  errorText: { color: colors.red, fontSize: 12 },
-  settingsPage: { width: "100%", maxWidth: 520, alignSelf: "center", padding: 22, gap: 13 },
-  settingsTitle: { color: colors.ink, fontSize: 23, fontWeight: "800" },
-  settingsHelp: { color: colors.muted, fontSize: 13, lineHeight: 19 },
-  fieldLabel: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  input: { color: colors.ink, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 12, fontSize: 14 },
-  saveButton: { backgroundColor: colors.green, borderRadius: 10, alignItems: "center", padding: 14 },
-  saveButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
-  cancelButton: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 10, alignItems: "center", padding: 13 },
-  cancelButtonText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
-});

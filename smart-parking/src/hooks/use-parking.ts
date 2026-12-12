@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 
 export type Spot = {
@@ -27,7 +27,6 @@ export type ParkingState = {
     barrier: "OPEN" | "CLOSED" | "INCONNUE";
     lastSeen: string | null;
   };
-  pending: { id: string; action: string }[];
 };
 export function defaultServerUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
@@ -43,24 +42,7 @@ export function defaultServerUrl() {
   }
   return "http://localhost:3000";
 }
-async function request(url: string, key: string, path: string, body?: object) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch(url + path, {
-      method: body ? "POST" : "GET",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json", "x-api-key": key },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const data = await response.json();
-    if (!response.ok)
-      throw new Error(data.error || `Erreur HTTP ${response.status}`);
-    return data;
-  } finally {
-    clearTimeout(timer);
-  }
-}
+
 export function useParking(url: string, key: string) {
   const [state, setState] = useState<ParkingState | null>(null);
   const [connection, setConnection] = useState<
@@ -68,78 +50,74 @@ export function useParking(url: string, key: string) {
   >("connecting");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // 1. Le Fog envoie tout le parking à chaque mise à jour.
   useEffect(() => {
-    let active = true;
-    let socket: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const reset = setTimeout(() => {
-      if (active) {
-        setState(null);
-        setConnection("connecting");
-        setError("");
-      }
-    }, 0);
+    const address = url.replace(/^http/, "ws") + "/ws?token=" + encodeURIComponent(key);
+    let socket: WebSocket;
+    let retry: ReturnType<typeof setTimeout>;
+    let stopped = false;
+
+    function reconnect() {
+      if (stopped) return;
+      setConnection("offline");
+      setState(null);
+      retry = setTimeout(connect, 2000);
+    }
 
     function connect() {
-      if (!active) return;
       try {
-        socket = new WebSocket(
-          `${url.replace(/^http/, "ws")}/ws?token=${encodeURIComponent(key)}`,
-        );
-        socket.onopen = () => {
-          if (active) setConnection("live");
-        };
-        socket.onmessage = (event) => {
-          if (!active) return;
-          try {
-            const data = JSON.parse(event.data);
-            if (data.type === "snapshot") {
-              setState(data);
-              setConnection("live");
-              setError("");
-            }
-          } catch {
-            /* malformed snapshots are ignored */
-          }
-        };
-        socket.onerror = () => socket?.close();
-        socket.onclose = () => {
-          if (active) {
-            setConnection("offline");
-            setError("Connexion WebSocket interrompue");
-            retry = setTimeout(connect, 2000);
-          }
-        };
+        socket = new WebSocket(address);
       } catch {
-        if (active) {
-          setConnection("offline");
-          setError("Serveur inaccessible");
-          retry = setTimeout(connect, 2000);
-        }
+        reconnect();
+        return;
       }
+      socket.onclose = reconnect;
+      socket.onerror = () => socket.close();
+      socket.onmessage = (event) => {
+        if (stopped) return;
+        try {
+          const parking = JSON.parse(event.data);
+          if (parking.type !== "snapshot") return;
+          setState(parking);
+          setConnection("live");
+        } catch {
+          // Attendre le prochain message si le JSON est invalide.
+        }
+      };
     }
 
     connect();
     return () => {
-      active = false;
-      clearTimeout(reset);
+      stopped = true;
       clearTimeout(retry);
       socket?.close();
     };
   }, [url, key]);
-  const send = useCallback(
-    async (path: string, body: object) => {
-      setBusy(true);
-      setError("");
-      try {
-        await request(url, key, path, body);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Commande impossible");
-      } finally {
-        setBusy(false);
+
+  // 2. Le bouton demande une ouverture. L'état réel revient par WebSocket.
+  async function openBarrier() {
+    setBusy(true);
+    setError("");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(url + "/api/barrier", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": key },
+        body: JSON.stringify({ action: "OPEN" }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const data = await response.json();
+        setError(data.error || "Commande refusée");
       }
-    },
-    [url, key],
-  );
-  return { state, connection, error, busy, send };
+    } catch {
+      setError("Commande impossible. Vérifie la connexion au Fog.");
+    } finally {
+      clearTimeout(timer);
+      setBusy(false);
+    }
+  }
+
+  return { state, connection, error, busy, openBarrier };
 }

@@ -11,6 +11,21 @@ Prototype conforme au périmètre fonctionnel : deux places, deux nœuds ESP32, 
 
 Le sujet mentionne la persistance sans imposer un moteur précis ; SQLite est le choix simple pour le stockage du backend. La fermeture temporisée après cinq secondes a été retirée.
 
+## Expliquer le projet en deux exemples
+
+### Une voiture arrive sur P17-1
+
+1. Dans Wokwi, régler le premier capteur à 10 cm et le second à 120 cm. Après trois lectures identiques de l'état, l'ESP32 Places allume la LED rouge de P17-1 et la verte de P17-2.
+2. L'ESP32 publie `{"etat":"OCCUPEE","distance":10}` sur `parking/17/places/P17-1/state`. Le broker MQTT transmet le message à Fog.
+3. Dans [service.js](../fog-server/src/service.js), `updateSpot()` met à jour la place. `summary()` compte une place libre et une occupée. SQLite conserve le changement.
+4. `refreshParking()` envoie le résumé au LCD par MQTT et l'état complet au téléphone par WebSocket. Dans [use-parking.ts](../smart-parking/src/hooks/use-parking.ts), `socket.onmessage` appelle `setState()`. React actualise alors [le tableau de bord](../smart-parking/src/app/index.tsx).
+
+### Un utilisateur ouvre la barrière
+
+1. Le bouton appelle `openBarrier()`, qui envoie `{"action":"OPEN"}` à `POST /api/barrier`.
+2. Dans [api.js](../fog-server/src/api.js), la route appelle `requestBarrier()`. Fog publie la commande sur `parking/17/access/command`.
+3. L'ESP32 Accès commande le servo, publie son état et confirme la commande. Fog reçoit cet état dans `updateAccess()` et le transmet au téléphone. Le retour HTTP 202 signifie seulement que Fog a accepté la demande.
+
 ## Mode démo sans Wokwi
 
 Pré-requis : Node 22.13 ou plus (SDK 58 d’Expo). Terminal 1 :

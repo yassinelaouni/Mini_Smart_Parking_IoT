@@ -2,7 +2,7 @@ const http = require("node:http");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const express = require("express");
-const cors = require("cors");
+const { setupApi, fail } = require("./api");
 const mqtt = require("mqtt");
 const { WebSocketServer, WebSocket } = require("ws");
 const { createStore } = require("./store");
@@ -36,7 +36,7 @@ async function startServer(options = {}) {
     lastSeen: null,
     bootId: null,
   };
-  const pending = new Map();
+  let pending = null; // Une seule commande à la fois.
   const app = express();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 });
@@ -46,25 +46,21 @@ async function startServer(options = {}) {
     reconnectPeriod: 1000,
   });
   let closing = false;
+  // 1. Compter les places pour le LCD et le téléphone.
   function summary() {
-    const libres = spots.filter((p) => p.etat === "LIBRE").length;
-    const occupees = spots.filter((p) => p.etat === "OCCUPEE").length;
-    const horsLigne = 2 - libres - occupees;
+    const total = spots.length;
+    const freeIds = spots.filter(p => p.etat === "LIBRE").map(p => p.id);
+    const libres = freeIds.length;
+    const occupees = spots.filter(p => p.etat === "OCCUPEE").length;
+    const horsLigne = total - libres - occupees;
     return {
-      total: 2,
-      libres,
-      occupees,
-      horsLigne,
-      freeIds: spots.filter((p) => p.etat === "LIBRE").map((p) => p.id),
-      full: occupees === 2,
+      total, libres, occupees, horsLigne, freeIds,
+      full: occupees === total,
       available: horsLigne === 0 && libres > 0,
     };
   }
+
   function snapshot() {
-    const { pending: _pending, ...mobileState } = stateSnapshot();
-    return mobileState;
-  }
-  function stateSnapshot() {
     return {
       type: "snapshot",
       mode: config.simulation ? "simulation" : "materiel",
@@ -72,7 +68,6 @@ async function startServer(options = {}) {
       spots,
       summary: summary(),
       access,
-      pending: [...pending.values()].map((p) => p.command),
       time: new Date().toISOString(),
     };
   }
@@ -89,45 +84,38 @@ async function startServer(options = {}) {
         { retain: true, qos: 1 },
       );
   }
-  function event(type, message, detail) {
-    store.add(type, message, detail);
-  }
-  function changed() {
+  function refreshParking() {
     publishSummary();
     broadcast();
   }
-  function fail(status, message) {
-    const err = new Error(message);
-    err.status = status;
-    throw err;
-  }
-  function requestBarrier(action, source = "mobile") {
+  // 2. Transmettre la commande du téléphone au servo via MQTT.
+  function requestBarrier(action) {
     if (!["OPEN", "CLOSE"].includes(action))
       fail(400, "Action attendue : OPEN ou CLOSE");
     if (!client.connected || !access.online)
       fail(503, "Le nœud accès est hors ligne");
-    if (pending.size) fail(409, "Une commande attend déjà son acquittement");
+    if (pending) fail(409, "Une commande attend déjà son acquittement");
     if (config.optionalGuards && action === "OPEN" && !summary().available)
       fail(409, "Ouverture refusée : parking complet ou capteurs hors ligne");
     const command = {
       id: randomUUID(),
       action,
-      source,
+      source: "mobile",
       bootId: access.bootId,
       issuedAt: Date.now(),
       ttlMs: config.commandTimeoutMs,
     };
     const timer = setTimeout(() => {
-      pending.delete(command.id);
-      event(
+      pending = null;
+      store.add(
         "command_timeout",
         "Commande non acquittée par la barrière",
         command,
       );
       broadcast();
     }, config.commandTimeoutMs);
-    pending.set(command.id, { command, timer });
-    event(
+    pending = { command, timer };
+    store.add(
       "command",
       action === "OPEN" ? "Ouverture demandée" : "Fermeture demandée",
       command,
@@ -139,17 +127,84 @@ async function startServer(options = {}) {
     broadcast();
     return command;
   }
+  // 3. Les ESP32 envoient les mesures, la position et les confirmations.
+  function updateSpot(spot, data) {
+    if (!["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)) return;
+    if (
+      data.etat !== "HORS_LIGNE" &&
+      (typeof data.distance !== "number" ||
+        !Number.isFinite(data.distance) ||
+        data.distance < 0 ||
+        data.distance > 500)
+    )
+      return;
+    const previous = spot.etat;
+    Object.assign(spot, {
+      etat: data.etat,
+      state: {
+        LIBRE: "Libre",
+        OCCUPEE: "Occupée",
+        HORS_LIGNE: "Hors ligne",
+      }[data.etat],
+      distance: data.etat === "HORS_LIGNE" ? null : data.distance,
+      maj: new Date().toISOString(),
+    });
+    if (previous !== spot.etat)
+      store.add("place", `${spot.id} : ${spot.state}`, { ...spot });
+    refreshParking();
+  }
+
+  function updateAccess(data) {
+    if (
+      typeof data.online !== "boolean" ||
+      !["OPEN", "CLOSED", "INCONNUE"].includes(data.barrier) ||
+      typeof data.bootId !== "string" ||
+      data.bootId.length > 64
+    )
+      return;
+    const previous = access.barrier;
+    const wasOnline = access.online;
+    Object.assign(access, {
+      online: data.online,
+      barrier: data.barrier,
+      lastSeen: new Date().toISOString(),
+      bootId: data.bootId,
+    });
+    if (previous !== access.barrier || wasOnline !== access.online)
+      store.add(
+        "barrier",
+        `Barrière : ${access.online ? access.barrier : "hors ligne"}`,
+      );
+    broadcast();
+  }
+
+  function confirmCommand(data) {
+    if (!pending || pending.command.id !== data.id || typeof data.ok !== "boolean") return;
+    clearTimeout(pending.timer);
+    pending = null;
+    store.add(
+      data.ok ? "command_ack" : "command_rejected",
+      data.ok
+        ? "Commande exécutée par la barrière"
+        : `Commande refusée : ${String(data.reason || "interverrouillage").slice(0, 100)}`,
+      { id: data.id },
+    );
+    broadcast();
+  }
+
+  const accessTopic = config.prefix + "/access/state";
+  const ackTopic = config.prefix + "/access/ack";
   client.on("connect", () => {
     client.subscribe(
       [
         `${config.prefix}/places/+/state`,
-        `${config.prefix}/access/state`,
-        `${config.prefix}/access/ack`,
+        accessTopic,
+        ackTopic,
       ],
       { qos: 1 },
     );
-    event("mqtt", "Fog connecté au broker");
-    changed();
+    store.add("mqtt", "Fog connecté au broker");
+    refreshParking();
   });
   client.on("error", (err) => console.error("MQTT :", err.message));
   client.on("offline", () => {
@@ -158,86 +213,28 @@ async function startServer(options = {}) {
     );
     access.online = false;
     if (!closing) {
-      event("mqtt", "Connexion au broker perdue");
+      store.add("mqtt", "Connexion au broker perdue");
       broadcast();
     }
   });
   client.on("message", (topic, payload, packet) => {
     if (closing) return;
     try {
+      if (packet.retain) return; // Ignorer les anciens états du broker.
       const data = JSON.parse(payload.toString());
-      if (packet.retain) return; // Old retained device state is not a heartbeat.
       const spot = spots.find(
         (p) => topic === `${config.prefix}/places/${p.id}/state`,
       );
-      if (spot) {
-        if (!["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)) return;
-        if (
-          data.etat !== "HORS_LIGNE" &&
-          (typeof data.distance !== "number" ||
-            !Number.isFinite(data.distance) ||
-            data.distance < 0 ||
-            data.distance > 500)
-        )
-          return;
-        const previous = spot.etat;
-        Object.assign(spot, {
-          etat: data.etat,
-          state: {
-            LIBRE: "Libre",
-            OCCUPEE: "Occupée",
-            HORS_LIGNE: "Hors ligne",
-          }[data.etat],
-          distance: data.etat === "HORS_LIGNE" ? null : data.distance,
-          maj: new Date().toISOString(),
-        });
-        if (previous !== spot.etat)
-          event("place", `${spot.id} : ${spot.state}`, { ...spot });
-        changed();
-      } else if (topic === `${config.prefix}/access/state`) {
-        if (
-          typeof data.online !== "boolean" ||
-          !["OPEN", "CLOSED", "INCONNUE"].includes(data.barrier) ||
-          typeof data.bootId !== "string" ||
-          data.bootId.length > 64
-        )
-          return;
-        const previous = access.barrier;
-        const wasOnline = access.online;
-        Object.assign(access, {
-          online: data.online,
-          barrier: data.barrier,
-          lastSeen: new Date().toISOString(),
-          bootId: data.bootId,
-        });
-        if (previous !== access.barrier || wasOnline !== access.online)
-          event(
-            "barrier",
-            `Barrière : ${access.online ? access.barrier : "hors ligne"}`,
-          );
-        broadcast();
-      } else if (topic === `${config.prefix}/access/ack`) {
-        const item = pending.get(data.id);
-        if (!item || typeof data.ok !== "boolean") return;
-        clearTimeout(item.timer);
-        pending.delete(data.id);
-        // Physical state is taken from telemetry, never inferred from a request.
-        event(
-          data.ok ? "command_ack" : "command_rejected",
-          data.ok
-            ? "Commande exécutée par la barrière"
-            : `Commande refusée : ${String(data.reason || "interverrouillage").slice(0, 100)}`,
-          { id: data.id },
-        );
-        broadcast();
-      }
+      if (spot) updateSpot(spot, data);
+      else if (topic === accessTopic) updateAccess(data);
+      else if (topic === ackTopic) confirmCommand(data);
     } catch (err) {
       console.error("Message MQTT ignoré :", err.message);
     }
   });
   const staleTimer = setInterval(
     () => {
-      let dirty = false;
+      // Sans nouvelle mesure, le capteur passe hors ligne.
       for (const spot of spots)
         if (
           spot.etat !== "HORS_LIGNE" &&
@@ -248,93 +245,22 @@ async function startServer(options = {}) {
             state: "Hors ligne",
             distance: null,
           });
-          event("offline", `${spot.id} : capteur hors ligne`);
-          dirty = true;
+          store.add("offline", `${spot.id} : capteur hors ligne`);
         }
       if (
         access.online &&
         Date.now() - Date.parse(access.lastSeen) > config.staleMs
       ) {
         access.online = false;
-        event("offline", "Nœud accès hors ligne");
-        dirty = true;
+        store.add("offline", "Nœud accès hors ligne");
       }
-      if (dirty) changed();
-      else {
-        publishSummary();
-        broadcast();
-      }
+      refreshParking();
     },
     Math.min(1000, config.staleMs / 2),
   );
-  app.use(cors());
-  app.use(express.json({ limit: "8kb" }));
-  app.use("/api", (req, res, next) => {
-    res.setHeader("Cache-Control", "no-store");
-    if (config.apiKey && req.get("x-api-key") !== config.apiKey)
-      return res.status(401).json({ error: "Clé API incorrecte" });
-    next();
-  });
-  app.get("/api/sante", (req, res) =>
-    res.json({
-      statut: "ok",
-      mqtt: client.connected,
-      simulation: config.simulation,
-    }),
-  );
-  app.get("/api/state", (req, res) => res.json(snapshot()));
-  app.get("/api/parking", (req, res) => res.json(spots));
-  app.get("/api/parking/:id", (req, res) => {
-    const spot = spots.find((p) => p.id === req.params.id);
-    res.status(spot ? 200 : 404).json(spot || { error: "Place inconnue" });
-  });
-  app.get("/api/synthese", (req, res) => res.json(summary()));
-  // SQLite keeps backend persistence; mobile receives no history endpoint.
-  app.post("/api/barrier", (req, res, next) => {
-    try {
-      res.status(202).json(requestBarrier(req.body.action));
-    } catch (err) {
-      next(err);
-    }
-  });
-  app.post("/api/simulation", (req, res, next) => {
-    try {
-      if (!config.simulation) fail(403, "Simulation désactivée");
-      if (!client.connected) fail(503, "Broker MQTT indisponible");
-      const data = req.body;
-      if (data.type === "place") {
-        if (
-          !spots.some((p) => p.id === data.id) ||
-          !["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)
-        )
-          fail(400, "Place ou état invalide");
-      } else if (data.type !== "reset") fail(400, "Type de simulation inconnu");
-      client.publish(`${config.prefix}/simulation`, JSON.stringify(data), {
-        qos: 1,
-        retain: false,
-      });
-      res.status(202).json({ accepted: true });
-    } catch (err) {
-      next(err);
-    }
-  });
-  app.use((err, req, res, next) => {
-    res
-      .status(err.status || 500)
-      .json({ error: err.status ? err.message : "Erreur interne du serveur" });
-  });
-  server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url, "http://localhost");
-    if (
-      url.pathname !== "/ws" ||
-      (config.apiKey && url.searchParams.get("token") !== config.apiKey)
-    ) {
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
-  });
-  wss.on("connection", (ws) => ws.send(JSON.stringify(snapshot())));
+  // 4. API REST et connexion WebSocket du téléphone.
+  setupApi({ app, server, wss, config, client, spots, summary, snapshot, requestBarrier });
+
   try {
     await new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -351,12 +277,12 @@ async function startServer(options = {}) {
   return {
     port: server.address().port,
     snapshot: () => {
-      return { ...stateSnapshot(), history: store.list(20) };
+      return { ...snapshot(), pending: pending ? [pending.command] : [], history: store.list(20) };
     },
     async close() {
       closing = true;
       clearInterval(staleTimer);
-      for (const item of pending.values()) clearTimeout(item.timer);
+      if (pending) clearTimeout(pending.timer);
       for (const socket of wss.clients) socket.terminate();
       await new Promise((resolve) => client.end(false, {}, resolve));
       await new Promise((resolve) => wss.close(resolve));
