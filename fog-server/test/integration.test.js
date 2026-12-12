@@ -86,26 +86,17 @@ test("MQTT → Fog → REST/WebSocket → commande → acquittement", async (t) 
     assert.ok(fog.snapshot().history.some((e) => e.type === "command_ack"));
     await until(() => fog.snapshot().access.barrier === "CLOSED");
   });
-  await t.test("parking complet : refus mobile et badge", async () => {
+  await t.test("parking complet : refus de commande manuelle", async () => {
     for (const id of ["P17-1", "P17-2"])
       await api("/api/simulation", { type: "place", id, etat: "OCCUPEE" });
     await until(() => fog.snapshot().summary.full);
     assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 409);
-    await api("/api/simulation", { type: "badge", uid: "DEADBEEF" });
-    await until(() =>
-      fog.snapshot().history.some((e) => e.type === "badge_denied"),
-    );
     assert.equal(fog.snapshot().access.barrier, "CLOSED");
   });
-  await t.test("badge inconnu refusé et badge autorisé ouvre", async () => {
+  await t.test("commande manuelle après libération des places", async () => {
     await api("/api/simulation", { type: "reset" });
     await until(() => fog.snapshot().summary.libres === 2);
-    await api("/api/simulation", { type: "badge", uid: "FFFFFFFF" });
-    await until(() =>
-      fog.snapshot().history.some((e) => e.detail.uid === "FFFFFFFF"),
-    );
-    assert.equal(fog.snapshot().access.barrier, "CLOSED");
-    await api("/api/simulation", { type: "badge", uid: "DEADBEEF" });
+    assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 202);
     await until(() => fog.snapshot().access.barrier === "OPEN");
     await api("/api/barrier", { action: "CLOSE" });
     await until(
@@ -178,10 +169,10 @@ test("historique SQLite conservé après redémarrage", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "parking-test-"));
   const filename = path.join(directory, "parking.sqlite");
   const store = await createStore(filename);
-  store.add("badge", "Accès refusé", { uid: "FFFFFFFF" });
+  store.add("command_ack", "Barrière ouverte", { action: "OPEN" });
   store.close();
   const reopened = await createStore(filename);
-  assert.equal(reopened.list()[0].detail.uid, "FFFFFFFF");
+  assert.equal(reopened.list()[0].detail.action, "OPEN");
   reopened.close();
   fs.unlinkSync(filename);
   fs.rmdirSync(directory);

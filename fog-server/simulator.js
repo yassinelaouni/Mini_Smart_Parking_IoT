@@ -44,11 +44,6 @@ function createSimulator(options = {}) {
   function simulate(data) {
     if (data.type === "place" && Object.hasOwn(places, data.id))
       places[data.id] = data.etat;
-    if (data.type === "badge")
-      publish("access/badge", {
-        uid: data.uid.toUpperCase(),
-        eventId: randomUUID(),
-      });
     if (data.type === "reset") {
       places["P17-1"] = "LIBRE";
       places["P17-2"] = "LIBRE";

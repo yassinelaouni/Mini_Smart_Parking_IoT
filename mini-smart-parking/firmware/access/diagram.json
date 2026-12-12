@@ -28,15 +28,6 @@
       }
     },
     {
-      "type": "board-mfrc522",
-      "id": "rfid",
-      "top": -180,
-      "left": -270,
-      "attrs": {
-        "uid": "DE:AD:BE:EF"
-      }
-    },
-    {
       "type": "wokwi-led",
       "id": "led0",
       "top": 100,
@@ -125,48 +116,6 @@
     [
       "lcd:SCL",
       "esp:22",
-      "blue",
-      []
-    ],
-    [
-      "rfid:3.3V",
-      "esp:3V3",
-      "red",
-      []
-    ],
-    [
-      "rfid:GND",
-      "esp:GND.1",
-      "black",
-      []
-    ],
-    [
-      "rfid:SDA",
-      "esp:5",
-      "blue",
-      []
-    ],
-    [
-      "rfid:SCK",
-      "esp:18",
-      "blue",
-      []
-    ],
-    [
-      "rfid:MISO",
-      "esp:19",
-      "blue",
-      []
-    ],
-    [
-      "rfid:MOSI",
-      "esp:23",
-      "blue",
-      []
-    ],
-    [
-      "rfid:RST",
-      "esp:4",
       "blue",
       []
     ],

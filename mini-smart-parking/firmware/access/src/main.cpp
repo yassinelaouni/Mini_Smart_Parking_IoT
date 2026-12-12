@@ -4,15 +4,12 @@
 #include <ArduinoJson.h>
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
-#include <SPI.h>
-#include <MFRC522.h>
 #include "../../common/config.h"
 
 constexpr int SERVO_PIN = 13, GREEN_PIN = 26, RED_PIN = 27;
 WiFiClient network;
 PubSubClient mqtt(network);
 LiquidCrystal_I2C lcd(0x27, 16, 2);
-MFRC522 reader(5, 4);
 String bootId;
 String freeIds;
 String seen[8]; bool seenResult[8] = {}; int seenIndex = 0;
@@ -73,7 +70,7 @@ void display() {
   else if (full) lcd.print("PARKING COMPLET ");
   else if (!available) lcd.print("CAPTEUR EN PANNE");
   else { char line[17]; snprintf(line, sizeof(line), "Libres : %d / 2  ", freeSpots); lcd.print(line); }
-  String line = opened ? "Barriere ouverte" : valid && available ? freeIds : "Badge SVP";
+  String line = opened ? "Barriere ouverte" : valid && available ? freeIds : "Places indispon.";
   while (line.length() < 16) line += ' ';
   lcd.setCursor(0, 1); lcd.print(line.substring(0, 16));
 }
@@ -83,7 +80,6 @@ void setup() {
   pinMode(GREEN_PIN, OUTPUT); pinMode(RED_PIN, OUTPUT);
   ledcSetup(0, 50, 16); ledcAttachPin(SERVO_PIN, 0); ledcWrite(0, 500UL * 65535UL / 20000UL);
   Wire.begin(21, 22); lcd.init(); lcd.backlight();
-  SPI.begin(18, 19, 23, 5); reader.PCD_Init();
   WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   mqtt.setServer(MQTT_HOST, MQTT_PORT); mqtt.setCallback(onMessage); mqtt.setBufferSize(1024); mqtt.setSocketTimeout(1); mqtt.setKeepAlive(5);
 }
@@ -102,14 +98,6 @@ void loop() {
   mqtt.loop();
   now = millis(); // Callbacks can update openedAt / summaryAt during mqtt.loop().
   if (OPTIONAL_GUARDS && opened && (!mqtt.connected() || now - summaryAt > SUMMARY_TIMEOUT_MS)) setBarrier(false);
-  if (mqtt.connected() && reader.PICC_IsNewCardPresent() && reader.PICC_ReadCardSerial()) {
-    String uid;
-    for (byte i = 0; i < reader.uid.size; i++) { if (reader.uid.uidByte[i] < 16) uid += '0'; uid += String(reader.uid.uidByte[i], HEX); }
-    uid.toUpperCase();
-    StaticJsonDocument<256> doc; doc["uid"] = uid; doc["eventId"] = bootId + "-" + String(millis());
-    publish("access/badge", doc); Serial.println("Badge : " + uid);
-    reader.PICC_HaltA(); reader.PCD_StopCrypto1();
-  }
   if (mqtt.connected() && now - lastHeartbeat >= HEARTBEAT_MS) { lastHeartbeat = now; state(); }
   if (now - lastDisplay >= 250) { lastDisplay = now; display(); }
   delay(2);

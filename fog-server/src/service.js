@@ -17,9 +17,6 @@ async function startServer(options = {}) {
     staleMs: Number(process.env.STALE_MS) || 7000,
     commandTimeoutMs: Number(process.env.COMMAND_TIMEOUT_MS) || 5000,
     apiKey: process.env.API_KEY || "",
-    badges: (process.env.ALLOWED_BADGES || "DEADBEEF,11223344")
-      .split(",")
-      .map((s) => s.trim().toUpperCase()),
     dbPath:
       process.env.DB_PATH ||
       path.join(__dirname, "..", "storage", "parking.sqlite"),
@@ -40,7 +37,6 @@ async function startServer(options = {}) {
     bootId: null,
   };
   const pending = new Map();
-  const seenBadges = new Map();
   const app = express();
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8192 });
@@ -149,7 +145,6 @@ async function startServer(options = {}) {
         `${config.prefix}/places/+/state`,
         `${config.prefix}/access/state`,
         `${config.prefix}/access/ack`,
-        `${config.prefix}/access/badge`,
       ],
       { qos: 1 },
     );
@@ -235,28 +230,6 @@ async function startServer(options = {}) {
           { id: data.id },
         );
         broadcast();
-      } else if (topic === `${config.prefix}/access/badge`) {
-        if (
-          typeof data.uid !== "string" ||
-          !/^[0-9A-F]{8,20}$/i.test(data.uid) ||
-          typeof data.eventId !== "string" ||
-          data.eventId.length > 100
-        )
-          return;
-        if (seenBadges.has(data.eventId)) return;
-        seenBadges.set(data.eventId, Date.now());
-        const uid = data.uid.toUpperCase();
-        if (!config.badges.includes(uid))
-          event("badge_denied", "Badge inconnu : accès refusé", { uid });
-        else {
-          try {
-            requestBarrier("OPEN", `badge:${uid}`);
-            event("badge_allowed", "Badge autorisé", { uid });
-          } catch (err) {
-            event("badge_denied", err.message, { uid });
-          }
-        }
-        broadcast();
       }
     } catch (err) {
       console.error("Message MQTT ignoré :", err.message);
@@ -286,8 +259,6 @@ async function startServer(options = {}) {
         event("offline", "Nœud accès hors ligne");
         dirty = true;
       }
-      for (const [id, time] of seenBadges)
-        if (Date.now() - time > 60000) seenBadges.delete(id);
       if (dirty) changed();
       else {
         publishSummary();
@@ -337,9 +308,6 @@ async function startServer(options = {}) {
           !["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)
         )
           fail(400, "Place ou état invalide");
-      } else if (data.type === "badge") {
-        if (typeof data.uid !== "string" || !/^[0-9A-F]{8,20}$/i.test(data.uid))
-          fail(400, "UID hexadécimal invalide");
       } else if (data.type !== "reset") fail(400, "Type de simulation inconnu");
       client.publish(`${config.prefix}/simulation`, JSON.stringify(data), {
         qos: 1,

@@ -5,11 +5,11 @@ Prototype conforme au périmètre fonctionnel : deux places, deux nœuds ESP32, 
 ## Ce qui est livré
 
 - PC des places : deux HC-SR04 et quatre LED d’occupation.
-- PC d’accès : servo de barrière, LCD1602, voyants globaux et lecteur RFID.
+- PC d’accès : servo de barrière, LCD1602 et voyants globaux.
 - PC Fog : Mosquitto, agrégation MQTT, API REST, WebSocket et persistance backend SQLite.
 - Smartphone : dernier écran conservé avec les statistiques, l’état du parking, celui de la barrière et la commande manuelle d’ouverture.
 
-Le sujet mentionne la persistance sans imposer un moteur précis ; SQLite est le choix simple pour le stockage du backend. Le lecteur RFID figure dans le descriptif matériel. La fermeture temporisée après cinq secondes a été retirée.
+Le sujet mentionne la persistance sans imposer un moteur précis ; SQLite est le choix simple pour le stockage du backend. La fermeture temporisée après cinq secondes a été retirée.
 
 ## Mode démo sans Wokwi
 
@@ -95,7 +95,7 @@ Sur PC 1, lancer Expo avec `npx expo start --port 8080`. Scanner le QR code sur 
 
 **Places (PC 2)** : P17-1 TRIG 5/ECHO 18, LED verte/rouge 26/27 ; P17-2 TRIG 19/ECHO 23, LED verte/rouge 32/33. Capteurs à 5 V, résistance de 330 Ω par LED. Les sorties ECHO 5 V passent par un pont 1 kΩ/2 kΩ avant l’entrée ESP32 3,3 V.
 
-**Accès (PC 1)** : servo PWM 13 ; LCD I2C SDA 21/SCL 22, adresse 0x27 ; MFRC522 SS 5, SCK 18, MISO 19, MOSI 23, RST 4, alimentation 3,3 V ; LED globale verte/rouge 26/27. Masse commune. Sur matériel réel, alimenter le servo correctement et adapter les niveaux logiques du module LCD si nécessaire.
+**Accès (PC 1)** : servo PWM 13 ; LCD I2C SDA 21/SCL 22, adresse 0x27 ; LED globale verte/rouge 26/27. Masse commune. Sur matériel réel, alimenter le servo correctement et adapter les niveaux logiques du module LCD si nécessaire.
 
 ## Flux MQTT et API
 
@@ -104,7 +104,6 @@ Préfixe de topic : `parking/17/`.
 - `places/P17-1/state` et `places/P17-2/state` : état et distance HC-SR04.
 - `summary` : résumé MQTT conservé que lit le LCD du nœud d’accès.
 - `access/state` : état de connexion et de la barrière.
-- `access/badge` : UID lu par le lecteur RFID.
 - `access/command` et `access/ack` : commande manuelle et retour du nœud d’accès.
 
 API : `GET /api/sante`, `GET /api/state`, `GET /api/parking`, `GET /api/synthese`, `POST /api/barrier` avec `{ "action":"OPEN" }` ou `{ "action":"CLOSE" }`. Le WebSocket `/ws` pousse le même snapshot sans historique. Les événements restent persistés côté backend ; aucune route historique n’est fournie à l’application.
