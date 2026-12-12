@@ -2,58 +2,125 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
-#include "../../common/config.h"
+#include "../../common/config.h"  // Wi-Fi et adresse du broker du PC Fog
 
-struct Spot { const char* id; int trig; int echo; int green; int red; bool occupied; bool valid; float cm; };
-Spot spots[] = {{"P17-1", 5, 18, 26, 27, false, false, 0}, {"P17-2", 19, 23, 32, 33, false, false, 0}};
-WiFiClient network;
-PubSubClient mqtt(network);
-unsigned long lastAttempt = 0, lastMeasure = 0, lastPublish = 0;
-String clientId;
+// Indice 0 = P17-1, indice 1 = P17-2 (voir diagram.json).
+const int TRIG[2]  = {5, 19};
+const int ECHO[2]  = {18, 23};
+const int LED_R[2] = {27, 33};
+const int LED_G[2] = {26, 32};
+const int THRESHOLD_CM = 20;
+const char* TOPIC[2] = {
+  MQTT_PREFIX "/places/P17-1/state",
+  MQTT_PREFIX "/places/P17-2/state"
+};
 
-void measure(Spot& spot) {
-  digitalWrite(spot.trig, LOW); delayMicroseconds(2);
-  digitalWrite(spot.trig, HIGH); delayMicroseconds(10); digitalWrite(spot.trig, LOW);
-  unsigned long duration = pulseIn(spot.echo, HIGH, 30000);
-  spot.cm = duration / 58.0f;
-  spot.valid = duration != 0 && spot.cm >= 2 && spot.cm <= 400;
-  if (spot.valid) {
-    if (spot.cm < 45) spot.occupied = true;
-    else if (spot.cm > 55) spot.occupied = false; // hysteresis avoids LED chatter
-  }
+WiFiClient wifi;
+PubSubClient mqtt(wifi);
+
+enum Etat { HORS_LIGNE, LIBRE, OCCUPEE };
+const char* ETAT_TEXT[] = {"HORS_LIGNE", "LIBRE", "OCCUPEE"};
+Etat placeState[2] = {HORS_LIGNE, HORS_LIGNE};
+Etat pending[2] = {HORS_LIGNE, HORS_LIGNE};
+int pendingCount[2] = {0, 0};
+float distanceCm[2] = {0, 0};
+
+float readCm(int i) {
+  digitalWrite(TRIG[i], LOW);
+  delayMicroseconds(2);
+  digitalWrite(TRIG[i], HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG[i], LOW);
+  unsigned long duration = pulseIn(ECHO[i], HIGH, 30000);
+  return duration / 58.0f;  // 0 si aucun echo
 }
-void publishSpots() {
-  for (const auto& spot : spots) {
-    StaticJsonDocument<192> doc;
-    doc["etat"] = !spot.valid ? "HORS_LIGNE" : spot.occupied ? "OCCUPEE" : "LIBRE";
-    if (spot.valid) doc["distance"] = roundf(spot.cm * 10) / 10; else doc["distance"] = nullptr;
-    char payload[192]; serializeJson(doc, payload);
-    String topic = String(MQTT_PREFIX) + "/places/" + spot.id + "/state";
-    mqtt.publish(topic.c_str(), payload, false);
-    Serial.printf("%s %s\n", spot.id, payload);
-  }
+
+void setLeds(int i) {
+  digitalWrite(LED_G[i], placeState[i] == LIBRE);
+  if (placeState[i] == HORS_LIGNE)
+    digitalWrite(LED_R[i], (millis() / 400) % 2);  // rouge clignotant
+  else
+    digitalWrite(LED_R[i], placeState[i] == OCCUPEE);
 }
+
+void publishState(int i) {
+  StaticJsonDocument<128> doc;
+  doc["etat"] = ETAT_TEXT[placeState[i]];
+  if (placeState[i] == HORS_LIGNE) {
+    doc["distance"] = nullptr;
+  } else {
+    doc["distance"] = roundf(distanceCm[i] * 10) / 10;
+  }
+
+  char payload[128];
+  serializeJson(doc, payload);
+  mqtt.publish(TOPIC[i], payload, false);
+}
+
+// Renvoie true quand trois mesures confirment un nouvel etat.
+bool updatePlace(int i) {
+  float cm = readCm(i);
+  Etat measured;
+  if (cm < 2 || cm > 400) measured = HORS_LIGNE;
+  else if (cm < THRESHOLD_CM) measured = OCCUPEE;
+  else measured = LIBRE;
+
+  if (measured == placeState[i]) {
+    distanceCm[i] = cm;
+    pendingCount[i] = 0;
+    return false;
+  }
+
+  if (measured != pending[i]) {
+    pending[i] = measured;
+    pendingCount[i] = 0;
+  }
+  pendingCount[i]++;
+  if (pendingCount[i] < 3) return false;
+
+  placeState[i] = measured;
+  distanceCm[i] = cm;
+  pendingCount[i] = 0;
+  Serial.printf("P17-%d -> %s\n", i + 1, ETAT_TEXT[measured]);
+  return true;
+}
+
+void connectMqtt() {
+  static unsigned long lastAttempt = 0;
+  if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
+  if (millis() - lastAttempt < 2000) return;
+
+  lastAttempt = millis();
+  String id = "places-17-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  mqtt.connect(id.c_str());
+}
+
 void setup() {
   Serial.begin(115200);
-  clientId = "places-17-" + String((uint32_t)ESP.getEfuseMac(), HEX);
-  for (auto& spot : spots) { pinMode(spot.trig, OUTPUT); pinMode(spot.echo, INPUT); pinMode(spot.green, OUTPUT); pinMode(spot.red, OUTPUT); }
-  WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  mqtt.setServer(MQTT_HOST, MQTT_PORT); mqtt.setSocketTimeout(1); mqtt.setKeepAlive(5);
+  for (int i = 0; i < 2; i++) {
+    pinMode(TRIG[i], OUTPUT);
+    pinMode(ECHO[i], INPUT);
+    pinMode(LED_R[i], OUTPUT);
+    pinMode(LED_G[i], OUTPUT);
+  }
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  mqtt.setServer(MQTT_HOST, MQTT_PORT);
+  mqtt.setSocketTimeout(1);
 }
+
 void loop() {
-  const unsigned long now = millis();
-  if (WiFi.status() == WL_CONNECTED && !mqtt.connected() && now - lastAttempt > 2000) {
-    lastAttempt = now; if (mqtt.connect(clientId.c_str())) publishSpots();
-  }
+  connectMqtt();
   mqtt.loop();
-  if (now - lastMeasure >= 500) {
-    lastMeasure = now;
-    for (auto& spot : spots) { measure(spot); delay(40); } // separate ultrasonic pings
+
+  // Le Fog attend un message regulier, meme si aucune voiture ne bouge.
+  static unsigned long lastPublish = 0;
+  bool heartbeat = mqtt.connected() && millis() - lastPublish >= HEARTBEAT_MS;
+  if (heartbeat) lastPublish = millis();
+
+  for (int i = 0; i < 2; i++) {
+    bool changed = updatePlace(i);
+    setLeds(i);
+    if (mqtt.connected() && (changed || heartbeat)) publishState(i);
+    delay(100);  // alterner les capteurs pour eviter les echos croises
   }
-  for (const auto& spot : spots) {
-    digitalWrite(spot.green, spot.valid && !spot.occupied ? HIGH : LOW);
-    digitalWrite(spot.red, spot.valid ? (spot.occupied ? HIGH : LOW) : ((now / 400) % 2 ? HIGH : LOW));
-  }
-  if (mqtt.connected() && now - lastPublish >= HEARTBEAT_MS) { lastPublish = now; publishSpots(); }
-  delay(2);
 }
