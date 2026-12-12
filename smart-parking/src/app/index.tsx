@@ -1,3 +1,4 @@
+import Icon from "@expo/vector-icons/MaterialCommunityIcons";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -17,7 +18,6 @@ const colors = {
   muted: "#64727F",
   line: "#E1E7E9",
   green: "#148653",
-  greenSoft: "#EAF7EF",
   red: "#D4454C",
   redSoft: "#FDEFF0",
   surface: "#FFFFFF",
@@ -31,9 +31,7 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
   return (
     <View style={s.placeCard}>
       <Text style={s.placeTitle}>Place {number}</Text>
-      <View style={[s.carIcon, { backgroundColor: free ? colors.greenSoft : occupied ? colors.redSoft : colors.background }]}>
-        <Text style={[s.carGlyph, { color: tone }]}>P</Text>
-      </View>
+      <Icon name="car-outline" size={36} color={tone} />
       <Text style={[s.placeState, { color: tone }]}>
         {free ? "Libre" : occupied ? "Occupée" : "Hors ligne"}
       </Text>
@@ -98,9 +96,7 @@ export default function Dashboard() {
     <SafeAreaView style={s.safe}>
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
         <View style={s.header}>
-          <View style={s.logo}>
-            <Text style={s.logoText}>P</Text>
-          </View>
+          <Icon name="car-outline" size={28} color={colors.ink} />
           <View style={s.headerText}>
             <Text style={s.title}>Smart Parking</Text>
             <Text style={s.subtitle}>Tableau de bord</Text>
@@ -111,7 +107,6 @@ export default function Dashboard() {
         </View>
 
         <View style={s.connection}>
-          <View style={[s.connectionDot, { backgroundColor: live ? colors.green : colors.red }]} />
           <Text style={[s.connectionText, { color: live ? colors.green : colors.red }]}>
             {live
               ? `Connecté (${state?.mode === "simulation" ? "simulation" : "ESP32"})`
@@ -119,7 +114,11 @@ export default function Dashboard() {
                 ? "Connexion au Fog…"
                 : "Déconnecté"}
           </Text>
-          {connection === "connecting" && <ActivityIndicator size="small" color={colors.green} />}
+          {connection === "connecting" ? (
+            <ActivityIndicator size="small" color={colors.green} />
+          ) : (
+            <Icon name={live ? "wifi" : "wifi-off"} size={17} color={live ? colors.green : colors.red} />
+          )}
         </View>
 
         <View style={s.globalCard}>
@@ -165,7 +164,7 @@ export default function Dashboard() {
               <Text style={s.barrierTitle}>Barrière</Text>
               <Text style={s.barrierState}>{barrier}</Text>
             </View>
-            <Text style={s.barrierSymbol}>▣</Text>
+            <Icon name={accessOnline && state?.access.barrier === "OPEN" ? "gate-open" : "gate"} size={24} color={colors.ink} />
           </View>
           <Pressable
             accessibilityRole="button"
@@ -175,7 +174,7 @@ export default function Dashboard() {
             style={({ pressed }) => [s.openButton, !canOpen && s.buttonDisabled, pressed && s.buttonPressed]}
           >
             <Text style={s.openButtonText}>{busy ? "Commande en cours…" : "Ouvrir la barrière"}</Text>
-            <Text style={s.openButtonIcon}>↗</Text>
+            <Icon name="lock-open-outline" size={18} color="#FFFFFF" />
           </Pressable>
           {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}
         </View>
@@ -224,15 +223,12 @@ const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   page: { width: "100%", maxWidth: 520, alignSelf: "center", paddingHorizontal: 18, paddingTop: 16, paddingBottom: 32, gap: 14 },
   header: { flexDirection: "row", alignItems: "center", gap: 10 },
-  logo: { width: 38, height: 38, borderRadius: 12, backgroundColor: colors.greenSoft, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D4EBDE" },
-  logoText: { color: colors.green, fontSize: 24, fontWeight: "800" },
   headerText: { flex: 1 },
   title: { color: colors.ink, fontSize: 19, fontWeight: "800" },
   subtitle: { color: colors.muted, fontSize: 12, marginTop: 2 },
   networkButton: { paddingHorizontal: 10, paddingVertical: 7, borderWidth: 1, borderColor: colors.line, borderRadius: 9, backgroundColor: colors.surface },
   networkText: { color: colors.ink, fontSize: 11, fontWeight: "700" },
   connection: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6, minHeight: 18 },
-  connectionDot: { width: 7, height: 7, borderRadius: 4 },
   connectionText: { fontSize: 12, fontWeight: "600" },
   globalCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 18, padding: 19, alignItems: "center", gap: 7 },
   cardEyebrow: { color: colors.muted, fontSize: 11, fontWeight: "700", letterSpacing: 0.5 },
@@ -247,8 +243,6 @@ const s = StyleSheet.create({
   placesRow: { flexDirection: "row", gap: 10 },
   placeCard: { flex: 1, minWidth: 0, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, borderRadius: 14, minHeight: 138, alignItems: "center", justifyContent: "center", gap: 5, padding: 10 },
   placeTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
-  carIcon: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  carGlyph: { fontSize: 25, fontWeight: "800" },
   placeState: { fontSize: 13, fontWeight: "700" },
   placeId: { color: colors.muted, fontSize: 10 },
   sectionTitle: { color: colors.ink, textAlign: "right", fontSize: 15, fontWeight: "800", marginTop: 2 },
@@ -260,10 +254,8 @@ const s = StyleSheet.create({
   barrierHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   barrierTitle: { color: colors.ink, fontSize: 15, fontWeight: "800" },
   barrierState: { color: colors.muted, fontSize: 12, marginTop: 3 },
-  barrierSymbol: { color: colors.green, fontSize: 24 },
   openButton: { minHeight: 43, backgroundColor: colors.green, borderRadius: 22, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   openButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
-  openButtonIcon: { color: "#FFFFFF", fontSize: 17, fontWeight: "700" },
   buttonDisabled: { opacity: 0.45 },
   buttonPressed: { opacity: 0.8 },
   barrierHint: { color: colors.muted, textAlign: "center", fontSize: 11 },
