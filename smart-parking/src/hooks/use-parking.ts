@@ -13,6 +13,7 @@ export type ParkingState = {
   type: "snapshot";
   mode: "simulation" | "materiel";
   mqtt: boolean;
+  commandPending: boolean;
   spots: Spot[];
   summary: {
     total: number;
@@ -43,7 +44,7 @@ export function defaultServerUrl() {
   return "http://localhost:3000";
 }
 
-export function useParking(url: string, key: string) {
+export function useParking(url: string) {
   const [state, setState] = useState<ParkingState | null>(null);
   const [connection, setConnection] = useState<
     "connecting" | "live" | "offline"
@@ -52,7 +53,7 @@ export function useParking(url: string, key: string) {
   const [busy, setBusy] = useState(false);
   // 1. Le Fog envoie tout le parking à chaque mise à jour.
   useEffect(() => {
-    const address = url.replace(/^http/, "ws") + "/ws?token=" + encodeURIComponent(key);
+    const address = url.replace(/^http/, "ws") + "/ws";
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout>;
     let stopped = false;
@@ -92,10 +93,10 @@ export function useParking(url: string, key: string) {
       clearTimeout(retry);
       socket?.close();
     };
-  }, [url, key]);
+  }, [url]);
 
-  // 2. Le bouton demande une ouverture. L'état réel revient par WebSocket.
-  async function openBarrier() {
+  // 2. Le bouton commande la barrière. L'état réel revient par WebSocket.
+  async function sendBarrierCommand(action: "OPEN" | "CLOSE") {
     setBusy(true);
     setError("");
     const controller = new AbortController();
@@ -103,8 +104,8 @@ export function useParking(url: string, key: string) {
     try {
       const response = await fetch(url + "/api/barrier", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-api-key": key },
-        body: JSON.stringify({ action: "OPEN" }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -119,5 +120,5 @@ export function useParking(url: string, key: string) {
     }
   }
 
-  return { state, connection, error, busy, openBarrier };
+  return { state, connection, error, busy: busy || !!state?.commandPending, sendBarrierCommand };
 }

@@ -19,7 +19,7 @@ function createSimulator(options = {}) {
       },
     },
   );
-  const places = { "P17-1": "LIBRE", "P17-2": "LIBRE" };
+  const places = { "P1": "LIBRE", "P2": "LIBRE" };
   let barrier = "CLOSED";
   let available = false;
   let summaryAt = 0;
@@ -45,8 +45,8 @@ function createSimulator(options = {}) {
     if (data.type === "place" && Object.hasOwn(places, data.id))
       places[data.id] = data.etat;
     if (data.type === "reset") {
-      places["P17-1"] = "LIBRE";
-      places["P17-2"] = "LIBRE";
+      places["P1"] = "LIBRE";
+      places["P2"] = "LIBRE";
       barrier = "CLOSED";
       closeAt = 0;
     }

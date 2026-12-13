@@ -13,10 +13,10 @@ Le sujet mentionne la persistance sans imposer un moteur précis ; SQLite est le
 
 ## Expliquer le projet en deux exemples
 
-### Une voiture arrive sur P17-1
+### Une voiture arrive sur P1
 
-1. Dans Wokwi, régler le premier capteur à 10 cm et le second à 120 cm. Après trois lectures identiques de l'état, l'ESP32 Places allume la LED rouge de P17-1 et la verte de P17-2.
-2. L'ESP32 publie `{"etat":"OCCUPEE","distance":10}` sur `parking/17/places/P17-1/state`. Le broker MQTT transmet le message à Fog.
+1. Dans Wokwi, régler le premier capteur à 10 cm et le second à 120 cm. Après trois lectures identiques de l'état, l'ESP32 Places allume la LED rouge de P1 et la verte de P2.
+2. L'ESP32 publie `{"etat":"OCCUPEE","distance":10}` sur `parking/17/places/P1/state`. Le broker MQTT transmet le message à Fog.
 3. Dans [service.js](../fog-server/src/service.js), `updateSpot()` met à jour la place. `summary()` compte une place libre et une occupée. SQLite conserve le changement.
 4. `refreshParking()` envoie le résumé au LCD par MQTT et l'état complet au téléphone par WebSocket. Dans [use-parking.ts](../smart-parking/src/hooks/use-parking.ts), `socket.onmessage` appelle `setState()`. React actualise alors [le tableau de bord](../smart-parking/src/app/index.tsx).
 
@@ -108,7 +108,7 @@ Sur le PC qui lance Expo, définir `EXPO_PUBLIC_API_URL=http://192.168.1.10:3000
 
 ## Câblage
 
-**Places (PC 2)** : P17-1 TRIG 5/ECHO 18, LED verte/rouge 26/27 ; P17-2 TRIG 19/ECHO 23, LED verte/rouge 32/33. Capteurs à 5 V, résistance de 330 Ω par LED. Les sorties ECHO 5 V passent par un pont 1 kΩ/2 kΩ avant l’entrée ESP32 3,3 V.
+**Places (PC 2)** : P1 TRIG 5/ECHO 18, LED verte/rouge 26/27 ; P2 TRIG 19/ECHO 23, LED verte/rouge 32/33. Capteurs à 5 V, résistance de 330 Ω par LED. Les sorties ECHO 5 V passent par un pont 1 kΩ/2 kΩ avant l'entrée ESP32 3,3 V.
 
 **Accès (PC 1)** : servo PWM 13 ; LCD I2C SDA 21/SCL 22, adresse 0x27 ; LED globale verte/rouge 26/27. Masse commune. Sur matériel réel, alimenter le servo correctement et adapter les niveaux logiques du module LCD si nécessaire.
 
@@ -116,7 +116,7 @@ Sur le PC qui lance Expo, définir `EXPO_PUBLIC_API_URL=http://192.168.1.10:3000
 
 Préfixe de topic : `parking/17/`.
 
-- `places/P17-1/state` et `places/P17-2/state` : état et distance HC-SR04.
+- `places/P1/state` et `places/P2/state` : état et distance HC-SR04.
 - `summary` : résumé MQTT conservé que lit le LCD du nœud d’accès.
 - `access/state` : état de connexion et de la barrière.
 - `access/command` et `access/ack` : commande manuelle et retour du nœud d’accès.

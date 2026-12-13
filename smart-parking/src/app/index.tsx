@@ -9,7 +9,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { defaultServerUrl, type ParkingState, type Spot, useParking } from "../hooks/use-parking";
 
-import { colors, s } from "../components/parking-styles";
+import { colors, s } from "../../components/parking-styles";
 
 function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
   if (!live || !summary || summary.horsLigne > 0)
@@ -29,21 +29,24 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
       <Text style={[s.placeState, { color: tone }]}>
         {free ? "Libre" : occupied ? "Occupée" : "Hors ligne"}
       </Text>
-      <Text style={s.placeId}>{spot?.id ?? `P17-${number}`}</Text>
+      <Text style={s.placeId}>{spot?.id ?? `P${number}`}</Text>
     </View>
   );
 }
 
 export default function ParkingScreen() {
-  const { state, connection, error, busy, openBarrier } = useParking(defaultServerUrl(), "");
+  const { state, connection, error, busy, sendBarrierCommand } = useParking(defaultServerUrl());
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
-  const canOpen = accessOnline && !busy;
+
   const total = state?.summary.total ?? 2;
   const free = state?.summary.libres ?? 0;
   const occupied = state?.summary.occupees ?? 0;
   const status = parkingStatus(live, state?.summary);
   const barrier = accessOnline ? state?.access.barrier : "INCONNUE";
+  const action = barrier === "OPEN" ? "CLOSE" : barrier === "CLOSED" ? "OPEN" : null;
+  const canControl = action !== null && !busy;
+  const buttonLabel = action === "CLOSE" ? "Fermer la barrière" : action === "OPEN" ? "Ouvrir la barrière" : "Commande indisponible";
   const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
 
   return (
@@ -93,8 +96,8 @@ export default function ParkingScreen() {
         )}
 
         <View style={s.placesRow}>
-          <PlaceCard number={2} spot={state?.spots.find((item) => item.id === "P17-2")} />
-          <PlaceCard number={1} spot={state?.spots.find((item) => item.id === "P17-1")} />
+          <PlaceCard number={2} spot={state?.spots.find((item) => item.id === "P2")} />
+          <PlaceCard number={1} spot={state?.spots.find((item) => item.id === "P1")} />
         </View>
 
         <Text style={s.sectionTitle}>Statistiques</Text>
@@ -119,13 +122,13 @@ export default function ParkingScreen() {
           </View>
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ disabled: !canOpen }}
-            disabled={!canOpen}
-            onPress={openBarrier}
-            style={({ pressed }) => [s.openButton, !canOpen && s.buttonDisabled, pressed && s.buttonPressed]}
+            accessibilityState={{ disabled: !canControl }}
+            disabled={!canControl}
+            onPress={() => { if (action) void sendBarrierCommand(action); }}
+            style={({ pressed }) => [s.openButton, !canControl && s.buttonDisabled, pressed && s.buttonPressed]}
           >
-            <Text style={s.openButtonText}>{busy ? "Commande en cours…" : "Ouvrir la barrière"}</Text>
-            <Icon name="lock-open-outline" size={18} color="#FFFFFF" />
+            <Text style={s.openButtonText}>{busy ? "Commande en cours…" : buttonLabel}</Text>
+            <Icon name={action === "CLOSE" ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
           </Pressable>
           {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}
         </View>

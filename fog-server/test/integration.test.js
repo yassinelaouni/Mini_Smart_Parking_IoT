@@ -87,7 +87,7 @@ test("MQTT → Fog → REST/WebSocket → commande → acquittement", async (t) 
     await until(() => fog.snapshot().access.barrier === "CLOSED");
   });
   await t.test("parking complet : refus de commande manuelle", async () => {
-    for (const id of ["P17-1", "P17-2"])
+    for (const id of ["P1", "P2"])
       await api("/api/simulation", { type: "place", id, etat: "OCCUPEE" });
     await until(() => fog.snapshot().summary.full);
     assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 409);
@@ -120,7 +120,7 @@ test("MQTT → Fog → REST/WebSocket → commande → acquittement", async (t) 
   );
   await t.test("délai de commande sans faux acquittement", async () => {
     function sendState() {
-      for (const id of ["P17-1", "P17-2"])
+      for (const id of ["P1", "P2"])
         publisher.publish(
           `parking/17/places/${id}/state`,
           JSON.stringify({ etat: "LIBRE", distance: 120 }),
@@ -150,18 +150,18 @@ test("mode matériel : simulation interdite, anciens états retained et mesures 
   const mqttUrl = `mqtt://127.0.0.1:${broker.port}`;
   const publisher = mqtt.connect(mqttUrl, { protocolVersion: 4 });
   await new Promise(resolve => publisher.once("connect", resolve));
-  await new Promise(resolve => publisher.publish("parking/17/places/P17-1/state", JSON.stringify({ etat: "LIBRE", distance: 100 }), { retain: true, qos: 1 }, resolve));
+  await new Promise(resolve => publisher.publish("parking/17/places/P1/state", JSON.stringify({ etat: "LIBRE", distance: 100 }), { retain: true, qos: 1 }, resolve));
   const fog = await startServer({ port: 0, mqttUrl, dbPath: ":memory:", simulation: false });
   t.after(async () => { await new Promise(r => publisher.end(false, {}, r)); await fog.close(); await broker.close(); });
   await until(() => fog.snapshot().mqtt);
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(fog.snapshot().summary.horsLigne, 2);
-  publisher.publish("parking/17/places/P17-1/state", JSON.stringify({ etat: "LIBRE", distance: "invalid" }));
+    publisher.publish("parking/17/places/P1/state", JSON.stringify({ etat: "LIBRE", distance: "invalid" }));
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(fog.snapshot().summary.horsLigne, 2);
   const response = await fetch(`http://127.0.0.1:${fog.port}/api/simulation`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "reset" }) });
   assert.equal(response.status, 403);
-  publisher.publish("parking/17/places/P17-1/state", JSON.stringify({ etat: "LIBRE", distance: 100 }));
+  publisher.publish("parking/17/places/P1/state", JSON.stringify({ etat: "LIBRE", distance: 100 }));
   await until(() => fog.snapshot().summary.libres === 1);
 });
 

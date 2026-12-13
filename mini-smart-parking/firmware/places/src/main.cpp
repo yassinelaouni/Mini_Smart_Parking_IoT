@@ -4,15 +4,15 @@
 #include <ArduinoJson.h>
 #include "../../common/config.h"  // Wi-Fi et adresse du broker du PC Fog
 
-// Indice 0 = P17-1, indice 1 = P17-2 (voir diagram.json).
+// Indice 0 = P1, indice 1 = P2 (voir diagram.json).
 const int TRIG[2]  = {5, 19};
 const int ECHO[2]  = {18, 23};
 const int LED_R[2] = {27, 33};
 const int LED_G[2] = {26, 32};
 const int THRESHOLD_CM = 50;
 const char* TOPIC[2] = {
-  MQTT_PREFIX "/places/P17-1/state",
-  MQTT_PREFIX "/places/P17-2/state"
+  MQTT_PREFIX "/places/P1/state",
+  MQTT_PREFIX "/places/P2/state"
 };
 
 WiFiClient wifi;
@@ -81,7 +81,7 @@ bool updatePlace(int i) {
   placeState[i] = measured;
   distanceCm[i] = cm;
   pendingCount[i] = 0;
-  Serial.printf("P17-%d -> %s\n", i + 1, ETAT_TEXT[measured]);
+  Serial.printf("P%d -> %s\n", i + 1, ETAT_TEXT[measured]);
   return true;
 }
 

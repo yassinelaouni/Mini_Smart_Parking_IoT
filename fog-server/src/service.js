@@ -23,7 +23,7 @@ async function startServer(options = {}) {
     ...options,
   };
   const store = await createStore(config.dbPath);
-  const spots = ["P17-1", "P17-2"].map((id) => ({
+  const spots = ["P1", "P2"].map((id) => ({
     id,
     etat: "HORS_LIGNE",
     state: "Hors ligne",
@@ -65,6 +65,7 @@ async function startServer(options = {}) {
       type: "snapshot",
       mode: config.simulation ? "simulation" : "materiel",
       mqtt: client.connected,
+      commandPending: Boolean(pending),
       spots,
       summary: summary(),
       access,

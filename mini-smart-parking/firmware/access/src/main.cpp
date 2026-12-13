@@ -49,8 +49,12 @@ void setLeds(bool online) {
 
 void printLine(int row, String text) {
   while (text.length() < 16) text += ' ';  // effacer le texte precedent
+  static String previous[2];
+  text = text.substring(0, 16);
+  if (previous[row] == text) return;
+  previous[row] = text;
   lcd.setCursor(0, row);
-  lcd.print(text.substring(0, 16));
+  lcd.print(text);
 }
 
 void updateLcd(bool online) {
@@ -188,7 +192,7 @@ void setup() {
   mqtt.setCallback(onMessage);
   mqtt.setBufferSize(1024);
   mqtt.setSocketTimeout(1);
-  mqtt.setKeepAlive(5);
+  mqtt.setKeepAlive(30);
 }
 
 void loop() {
@@ -218,5 +222,5 @@ void loop() {
     lastPublish = millis();
     publishState();
   }
-  delay(100);
+  delay(5);
 }
