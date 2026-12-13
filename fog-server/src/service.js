@@ -96,8 +96,8 @@ async function startServer(options = {}) {
     if (!client.connected || !access.online)
       fail(503, "Le nœud accès est hors ligne");
     if (pending) fail(409, "Une commande attend déjà son acquittement");
-    if (config.optionalGuards && action === "OPEN" && !summary().available)
-      fail(409, "Ouverture refusée : parking complet ou capteurs hors ligne");
+    if (action === "OPEN" && summary().occupees === summary().total)
+      fail(409, "Ouverture refusée : les deux places sont occupées");
     const command = {
       id: randomUUID(),
       action,
