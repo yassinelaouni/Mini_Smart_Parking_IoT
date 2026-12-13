@@ -1,30 +1,29 @@
 # Mini-Smart Parking — Challenge I, groupe 17
 
-Prototype conforme au périmètre fonctionnel : deux places, deux nœuds ESP32, MQTT, passerelle Fog Node.js, API REST, WebSocket, persistance backend, écran des états et commande manuelle de la barrière. L’application mobile ne présente aucun historique.
+## Trois étapes à expliquer
 
-## Ce qui est livré
+1. PC 1, Places. Chaque HC-SR04 mesure la distance. Trois lectures consécutives dans la même catégorie confirment un changement. De 2 à moins de 50 cm la place est occupée, de 50 à 400 cm elle est libre. Hors plage, la LED rouge clignote.
+2. PC 2, Accès. Le broker transmet directement P1 et P2 à Accès et au Fog. Chacun compte les places libres. Le LCD affiche le nombre et la position commandée du servo. La LED verte indique une disponibilité, la rouge un parking complet.
+3. Le téléphone envoie une action au Fog via WebSocket. Le Fog la relaie par MQTT. Accès commande le servo et publie sa position. Le Fog diffuse alors le nouvel état et conserve les changements dans SQLite.
 
-- PC des places : deux HC-SR04 et quatre LED d’occupation.
-- PC d’accès : servo de barrière, LCD1602 et voyants globaux.
-- PC Fog : Mosquitto, agrégation MQTT, API REST, WebSocket et persistance backend SQLite.
-- Smartphone : dernier écran conservé avec les statistiques, l’état du parking, celui de la barrière et la commande manuelle d’ouverture.
+Le lecteur de badge figure dans le descriptif page 1. Les sections 3.1 à 3.4 et les critères page 3 ne précisent aucune opération de badge. Les circuits du TP sont conservés sans lecteur.
 
-Le sujet mentionne la persistance sans imposer un moteur précis ; SQLite est le choix simple pour le stockage du backend. La fermeture temporisée après cinq secondes a été retirée.
+## Messages à montrer pendant la présentation
 
-## Expliquer le projet en deux exemples
+Tous les topics commencent par `parking/17/`.
 
-### Une voiture arrive sur P1
+| Topic | Émetteur → destinataires | Exemple |
+|---|---|---|
+| `places/P1/state` | Places → Accès et Fog | `{"etat":"LIBRE","distance":120}` |
+| `places/P2/state` | Places → Accès et Fog | `{"etat":"OCCUPEE","distance":15}` |
+| `access/command` | Fog → Accès | `{"action":"OPEN"}` ou `{"action":"CLOSE"}` |
+| `access/state` | Accès → Fog | `{"online":true,"barrier":"CLOSED"}` |
 
-1. Dans Wokwi, régler le premier capteur à 10 cm et le second à 120 cm. Après trois lectures identiques de l'état, l'ESP32 Places allume la LED rouge de P1 et la verte de P2.
-2. L'ESP32 publie `{"etat":"OCCUPEE","distance":10}` sur `parking/17/places/P1/state`. Le broker MQTT transmet le message à Fog.
-3. Dans [service.js](../fog-server/src/service.js), `updateSpot()` met à jour la place. `summary()` compte une place libre et une occupée. SQLite conserve le changement.
-4. `refreshParking()` envoie le résumé au LCD par MQTT et l'état complet au téléphone par WebSocket. Dans [use-parking.ts](../smart-parking/src/hooks/use-parking.ts), `socket.onmessage` appelle `setState()`. React actualise alors [le tableau de bord](../smart-parking/src/app/index.tsx).
+Les ESP32 publient en QoS 0 à chaque changement et chaque seconde. Après environ sept secondes de silence, la donnée devient indisponible. Les messages sont non retenus pour éviter de reprendre une ancienne mesure ou de rejouer un ordre. La commande et le dernier message de déconnexion d’Accès utilisent le QoS 1. Répéter OPEN demande toujours la même position.
 
-### Un utilisateur ouvre la barrière
+Le WebSocket `/ws` reçoit les deux mêmes actions et renvoie un état complet (`snapshot`) ou une erreur (`error`). Le bouton suit la position publiée. Le Fog et Accès autorisent OPEN si les deux places sont connues et au moins une est libre. CLOSE reste possible si le parking est complet. La commande est manuelle.
 
-1. Le bouton appelle `openBarrier()`, qui envoie `{"action":"OPEN"}` à `POST /api/barrier`.
-2. Dans [api.js](../fog-server/src/api.js), la route appelle `requestBarrier()`. Fog publie la commande sur `parking/17/access/command`.
-3. L'ESP32 Accès commande le servo, publie son état et confirme la commande. Fog reçoit cet état dans `updateAccess()` et le transmet au téléphone. Le retour HTTP 202 signifie seulement que Fog a accepté la demande.
+REST sur le port 3000 permet aussi de consulter `GET /api/sante`, `/api/state`, `/api/parking`, `/api/parking/P1`, `/api/synthese`. Avec `POST /api/barrier`, HTTP 202 signifie que la demande a été acceptée. La position revient par MQTT. La démo locale accepte aussi `POST /api/simulation`.
 
 ## Mode démo sans Wokwi
 
@@ -56,7 +55,7 @@ La démo Node sert à vérifier le tableau de bord sans appareils physiques ; le
 
 Les deux PC et le téléphone doivent pouvoir joindre le PC central sur le LAN. Réserver son adresse, par exemple `192.168.1.10`. Autoriser les ports TCP 1883 (MQTT) et 3000 (API/WebSocket) sur le pare-feu Windows pour le réseau privé.
 
-### PC 1 — Mosquitto et Fog
+### PC 2 — Mosquitto et Fog
 
 Installer Mosquitto ou lancer Docker Desktop, puis depuis `mini-smart-parking/infra` :
 
@@ -79,7 +78,7 @@ npm start
 
 Fog et Mosquitto tournent sur ce même PC. `127.0.0.1` est leur liaison locale ; les ESP32 et Wokwi configurent le broker avec l’adresse LAN du PC central.
 
-### PC 2 — ESP32 des deux places
+### PC 1 — ESP32 des deux places
 
 Dans `firmware/places/`, copier `../common/local_config.example.h` vers `../common/local_config.h`, puis conserver le Wi-Fi virtuel Wokwi-GUEST et renseigner le broker LAN :
 
@@ -98,35 +97,22 @@ pio run
 
 Lancer **Wokwi: Start Simulator**.
 
-### PC 1 — ESP32 d’accès
+### PC 2 — ESP32 d’accès
 
 Dans `firmware/access/`, faire sa propre copie de `../common/local_config.example.h` sous `../common/local_config.h`. Conserver Wokwi-GUEST et renseigner l’adresse LAN du PC central. Compiler avec `pio run`, ouvrir le dossier dans VS Code, puis lancer Wokwi. Les firmwares lisent la configuration locale sans qu’elle soit ajoutée au dépôt.
 
-**Réseau Wokwi :** le réseau public de simulation ne peut pas entrer sur le LAN pour joindre Mosquitto. Pour la démonstration Wokwi distribuée, activer la passerelle privée Wokwi IoT, puis configurer `MQTT_HOST` sur `192.168.1.10`. Si la passerelle privée n’est pas disponible avec la licence utilisée, exécuter le firmware sur les ESP32 physiques du PC 2, ou utiliser la démo Node sur un seul PC.
+**Réseau Wokwi :** le réseau public de simulation ne peut pas entrer sur le LAN pour joindre Mosquitto. Pour la démonstration Wokwi distribuée, activer la passerelle privée Wokwi IoT, puis configurer `MQTT_HOST` sur `192.168.1.10`. Si la passerelle privée n’est pas disponible avec la licence utilisée, exécuter le firmware sur les ESP32 physiques, ou utiliser la démo Node sur un seul PC.
 
 Sur le PC qui lance Expo, définir `EXPO_PUBLIC_API_URL=http://192.168.1.10:3000` dans `smart-parking/.env` en remplaçant l'adresse par celle du PC Fog. Lancer ensuite `npx expo start --port 8080` et scanner le QR code. L'application utilise cette adresse automatiquement.
 
 ## Câblage
 
-**Places (PC 2)** : P1 TRIG 5/ECHO 18, LED verte/rouge 26/27 ; P2 TRIG 19/ECHO 23, LED verte/rouge 32/33. Capteurs à 5 V, résistance de 330 Ω par LED. Les sorties ECHO 5 V passent par un pont 1 kΩ/2 kΩ avant l'entrée ESP32 3,3 V.
+**Places (PC 1)** : P1 TRIG 5/ECHO 18, LED verte/rouge 26/27 ; P2 TRIG 19/ECHO 23, LED verte/rouge 32/33. Capteurs à 5 V, résistance de 330 Ω par LED. Les sorties ECHO 5 V passent par un pont 1 kΩ/2 kΩ avant l'entrée ESP32 3,3 V.
 
-**Accès (PC 1)** : servo PWM 13 ; LCD I2C SDA 21/SCL 22, adresse 0x27 ; LED globale verte/rouge 26/27. Masse commune. Sur matériel réel, alimenter le servo correctement et adapter les niveaux logiques du module LCD si nécessaire.
-
-## Flux MQTT et API
-
-Préfixe de topic : `parking/17/`.
-
-- `places/P1/state` et `places/P2/state` : état et distance HC-SR04.
-- `summary` : résumé MQTT conservé que lit le LCD du nœud d’accès.
-- `access/state` : état de connexion et de la barrière.
-- `access/command` et `access/ack` : commande manuelle et retour du nœud d’accès.
-
-API : `GET /api/sante`, `GET /api/state`, `GET /api/parking`, `GET /api/synthese`, `POST /api/barrier` avec `{ "action":"OPEN" }` ou `{ "action":"CLOSE" }`. Le WebSocket `/ws` pousse le même snapshot sans historique. Les événements restent persistés côté backend ; aucune route historique n’est fournie à l’application.
+**Accès (PC 2)** : servo PWM 13 ; LCD I2C SDA 21/SCL 22, adresse 0x27 ; LED globale verte/rouge 26/27. Masse commune. Sur matériel réel, alimenter le servo correctement et adapter les niveaux logiques du module LCD si nécessaire.
 
 ## Vérification
 
-`npm test` dans `fog-server`, puis `npx tsc --noEmit` et `npx expo lint` dans `smart-parking`. Chaque firmware se compile avec `pio run` dans son dossier.
+Depuis fog-server, exécuter `npm test`. Depuis smart-parking, lancer `npx tsc --noEmit` et `npx expo lint`. Compiler chaque firmware avec `pio run`.
 
-## Choix facultatifs
-
-ACK et identifiants de commande sont des choix techniques, pas des exigences explicites du PDF. SQLite est un choix de persistance. Les protections supplémentaires (refus si complet, fermeture sur perte réseau) sont désactivées par défaut : activer OPTIONAL_GUARDS=1 dans firmware/common/local_config.h et OPTIONAL_GUARDS=1 dans les variables du Fog pour les utiliser. Le simulateur Node est un outil facultatif ; aucun bouton de simulation ou historique ne figure dans le mobile. La démonstration réelle entre deux PC reste à exécuter avec les deux sessions Wokwi et leur passerelle LAN.
+Dans Wokwi, régler P1 à 15 cm et P2 à 120 cm. Vérifier une place libre sur le LCD et le téléphone. Ouvrir puis fermer. Régler P2 à 15 cm et vérifier le refus d’ouverture. Arrêter Places et attendre environ sept secondes pour observer la perte des mesures.

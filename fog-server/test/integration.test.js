@@ -17,133 +17,62 @@ async function until(fn, timeout = 5000) {
   }
   throw new Error("Condition non atteinte");
 }
-test("MQTT → Fog → REST/WebSocket → commande → acquittement", async (t) => {
+test("Places → MQTT → Fog → téléphone → barrière", async (t) => {
   const broker = await createBroker(0, "127.0.0.1");
-  const mqttUrl = `mqtt://127.0.0.1:${broker.port}`;
+  const mqttUrl = "mqtt://127.0.0.1:" + broker.port;
   const fog = await startServer({
-    port: 0,
-    mqttUrl,
-    dbPath: ":memory:",
-    simulation: true,
-    optionalGuards: true,
-    staleMs: 450,
-    commandTimeoutMs: 350,
-    apiKey: "test-key",
+    port: 0, mqttUrl, dbPath: ":memory:", simulation: true, staleMs: 600,
   });
-  let sim = createSimulator({ mqttUrl, intervalMs: 80, optionalGuards: true, autoCloseMs: 650 });
-  const publisher = mqtt.connect(mqttUrl, { protocolVersion: 4 });
-  const base = `http://127.0.0.1:${fog.port}`;
-  async function api(route, body) {
-    const response = await fetch(base + route, {
-      method: body ? "POST" : "GET",
-      headers: { "content-type": "application/json", "x-api-key": "test-key" },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    return { status: response.status, body: await response.json() };
-  }
+  const sim = createSimulator({ mqttUrl, intervalMs: 80 });
+  const base = "127.0.0.1:" + fog.port;
+  const ws = new WebSocket("ws://" + base + "/ws");
+  const observer = mqtt.connect(mqttUrl);
+  const commands = [];
+  observer.on("message", (topic, message) => commands.push(JSON.parse(message)));
+  let state;
+  let error;
+  ws.on("message", (message) => {
+    const data = JSON.parse(message);
+    if (data.type === "snapshot") state = data;
+    else error = data.error;
+  });
+  let stopped = false;
   t.after(async () => {
-    if (sim) await sim.close();
-    await new Promise((r) => publisher.end(false, {}, r));
+    ws.close();
+    observer.end(true);
+    if (!stopped) await sim.close();
     await fog.close();
     await broker.close();
   });
-  await until(
-    () => fog.snapshot().summary.libres === 2 && fog.snapshot().access.online,
-  );
-  await t.test("authentification et validation REST", async () => {
-    assert.equal((await fetch(base + "/api/state")).status, 401);
-    assert.equal(
-      (await api("/api/barrier", { action: "INVALID" })).status,
-      400,
-    );
-    assert.equal(
-      (
-        await api("/api/simulation", {
-          type: "place",
-          id: "bad",
-          etat: "LIBRE",
-        })
-      ).status,
-      400,
-    );
-  });
-  await t.test("WebSocket reçoit un état réel initial", async () => {
-    const ws = new WebSocket(`ws://127.0.0.1:${fog.port}/ws?token=test-key`);
-    const data = await new Promise((resolve, reject) => {
-      ws.once("message", (d) => resolve(JSON.parse(d)));
-      ws.once("error", reject);
+
+  await new Promise(resolve => observer.subscribe("parking/17/access/command", resolve));
+  await until(() => state?.summary.libres === 2 && state.access.online);
+  function post(action) {
+    return fetch("http://" + base + "/api/barrier", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
     });
-    assert.equal(data.summary.total, 2);
-    ws.close();
-  });
-  await t.test("ouverture acquittée et fermeture automatique", async () => {
-    assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 202);
-    await until(
-      () =>
-        fog.snapshot().access.barrier === "OPEN" &&
-        !fog.snapshot().pending.length,
-    );
-    assert.ok(fog.snapshot().history.some((e) => e.type === "command_ack"));
-    await until(() => fog.snapshot().access.barrier === "CLOSED");
-  });
-  await t.test("parking complet : refus de commande manuelle", async () => {
-    for (const id of ["P1", "P2"])
-      await api("/api/simulation", { type: "place", id, etat: "OCCUPEE" });
-    await until(() => fog.snapshot().summary.full);
-    assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 409);
-    assert.equal(fog.snapshot().access.barrier, "CLOSED");
-  });
-  await t.test("commande manuelle après libération des places", async () => {
-    await api("/api/simulation", { type: "reset" });
-    await until(() => fog.snapshot().summary.libres === 2);
-    assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 202);
-    await until(() => fog.snapshot().access.barrier === "OPEN");
-    await api("/api/barrier", { action: "CLOSE" });
-    await until(
-      () =>
-        fog.snapshot().access.barrier === "CLOSED" &&
-        !fog.snapshot().pending.length,
-    );
-  });
-  await t.test(
-    "perte de télémétrie détectée et ouverture bloquée",
-    async () => {
-      await sim.close();
-      sim = null;
-      await until(
-        () =>
-          fog.snapshot().summary.horsLigne === 2 &&
-          !fog.snapshot().access.online,
-      );
-      assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 503);
-    },
-  );
-  await t.test("délai de commande sans faux acquittement", async () => {
-    function sendState() {
-      for (const id of ["P1", "P2"])
-        publisher.publish(
-          `parking/17/places/${id}/state`,
-          JSON.stringify({ etat: "LIBRE", distance: 120 }),
-        );
-      publisher.publish(
-        "parking/17/access/state",
-        JSON.stringify({
-          online: true,
-          barrier: "CLOSED",
-          bootId: "timeout-test",
-        }),
-      );
-    }
-    sendState();
-    await until(
-      () => fog.snapshot().summary.libres === 2 && fog.snapshot().access.online,
-    );
-    assert.equal((await api("/api/barrier", { action: "OPEN" })).status, 202);
-    await until(() =>
-      fog.snapshot().history.some((e) => e.type === "command_timeout"),
-    );
-    assert.equal(fog.snapshot().access.barrier, "CLOSED");
-  });
+  }
+  assert.equal((await post("INVALID")).status, 400);
+  ws.send('{"action":"OPEN"}');
+  await until(() => state.access.barrier === "OPEN");
+  for (const id of ["P1", "P2"])
+    sim.simulate({ type: "place", id, etat: "OCCUPEE" });
+  await until(() => state.summary.full);
+  assert.equal((await post("CLOSE")).status, 202);
+  await until(() => state.access.barrier === "CLOSED" && commands.length === 2);
+  ws.send('{"action":"OPEN"}');
+  await until(() => error);
+  assert.match(error, /occupées/);
+  sim.simulate({ type: "place", id: "P1", etat: "LIBRE" });
+  sim.simulate({ type: "place", id: "P2", etat: "HORS_LIGNE" });
+  await until(() => state.summary.horsLigne === 1);
+  assert.equal((await post("OPEN")).status, 409);
+  assert.deepEqual(commands, [{ action: "OPEN" }, { action: "CLOSE" }]);
+  await sim.close();
+  stopped = true;
+  await until(() => !state.access.online && state.summary.horsLigne === 2);
+  assert.equal((await post("OPEN")).status, 503);
 });
 test("mode matériel : simulation interdite, anciens états retained et mesures invalides ignorés", async (t) => {
   const broker = await createBroker(0, "127.0.0.1");
@@ -169,7 +98,7 @@ test("historique SQLite conservé après redémarrage", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "parking-test-"));
   const filename = path.join(directory, "parking.sqlite");
   const store = await createStore(filename);
-  store.add("command_ack", "Barrière ouverte", { action: "OPEN" });
+  store.add("barrier", "Barrière ouverte", { action: "OPEN" });
   store.close();
   const reopened = await createStore(filename);
   assert.equal(reopened.list()[0].detail.action, "OPEN");

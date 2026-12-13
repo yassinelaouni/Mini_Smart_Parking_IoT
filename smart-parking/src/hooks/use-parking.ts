@@ -1,5 +1,5 @@
 import Constants from "expo-constants";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 
 export type Spot = {
@@ -13,7 +13,6 @@ export type ParkingState = {
   type: "snapshot";
   mode: "simulation" | "materiel";
   mqtt: boolean;
-  commandPending: boolean;
   spots: Spot[];
   summary: {
     total: number;
@@ -38,7 +37,7 @@ export function defaultServerUrl() {
     try {
       return `http://${new URL(`http://${hostUri}`).hostname}:3000`;
     } catch {
-      /* use editable fallback */
+      // Adresse locale par défaut.
     }
   }
   return "http://localhost:3000";
@@ -50,7 +49,7 @@ export function useParking(url: string) {
     "connecting" | "live" | "offline"
   >("connecting");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const socketRef = useRef<WebSocket | null>(null);
   // 1. Le Fog envoie tout le parking à chaque mise à jour.
   useEffect(() => {
     const address = url.replace(/^http/, "ws") + "/ws";
@@ -68,6 +67,7 @@ export function useParking(url: string) {
     function connect() {
       try {
         socket = new WebSocket(address);
+        socketRef.current = socket;
       } catch {
         reconnect();
         return;
@@ -78,6 +78,10 @@ export function useParking(url: string) {
         if (stopped) return;
         try {
           const parking = JSON.parse(event.data);
+          if (parking.type === "error") {
+            setError(parking.error);
+            return;
+          }
           if (parking.type !== "snapshot") return;
           setState(parking);
           setConnection("live");
@@ -95,30 +99,16 @@ export function useParking(url: string) {
     };
   }, [url]);
 
-  // 2. Le bouton commande la barrière. L'état réel revient par WebSocket.
-  async function sendBarrierCommand(action: "OPEN" | "CLOSE") {
-    setBusy(true);
-    setError("");
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    try {
-      const response = await fetch(url + "/api/barrier", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        setError(data.error || "Commande refusée");
-      }
-    } catch {
-      setError("Commande impossible. Vérifie la connexion au Fog.");
-    } finally {
-      clearTimeout(timer);
-      setBusy(false);
+  // Le bouton envoie une action. Seul le retour MQTT actualise la position.
+  function sendBarrierCommand(action: "OPEN" | "CLOSE") {
+    const socket = socketRef.current;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      setError("Connexion au Fog indisponible");
+      return;
     }
+    setError("");
+    socket.send(JSON.stringify({ action }));
   }
 
-  return { state, connection, error, busy: busy || !!state?.commandPending, sendBarrierCommand };
+  return { state, connection, error, sendBarrierCommand };
 }

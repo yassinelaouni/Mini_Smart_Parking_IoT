@@ -35,7 +35,7 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
 }
 
 export default function ParkingScreen() {
-  const { state, connection, error, busy, sendBarrierCommand } = useParking(defaultServerUrl());
+  const { state, connection, error, sendBarrierCommand } = useParking(defaultServerUrl());
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
 
@@ -45,7 +45,7 @@ export default function ParkingScreen() {
   const status = parkingStatus(live, state?.summary);
   const barrier = accessOnline ? state?.access.barrier : "INCONNUE";
   const action = barrier === "OPEN" ? "CLOSE" : barrier === "CLOSED" ? "OPEN" : null;
-  const canControl = action !== null && !busy;
+  const canControl = action !== null;
   const buttonLabel = action === "CLOSE" ? "Fermer la barrière" : action === "OPEN" ? "Ouvrir la barrière" : "Commande indisponible";
   const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
 
@@ -124,10 +124,10 @@ export default function ParkingScreen() {
             accessibilityRole="button"
             accessibilityState={{ disabled: !canControl }}
             disabled={!canControl}
-            onPress={() => { if (action) void sendBarrierCommand(action); }}
+            onPress={() => { if (action) sendBarrierCommand(action); }}
             style={({ pressed }) => [s.openButton, !canControl && s.buttonDisabled, pressed && s.buttonPressed]}
           >
-            <Text style={s.openButtonText}>{busy ? "Commande en cours…" : buttonLabel}</Text>
+            <Text style={s.openButtonText}>{buttonLabel}</Text>
             <Icon name={action === "CLOSE" ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
           </Pressable>
           {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}

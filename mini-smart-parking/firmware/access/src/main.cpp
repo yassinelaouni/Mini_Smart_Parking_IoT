@@ -10,41 +10,37 @@
 const int SERVO_PIN = 13;
 const int LED_G = 26;
 const int LED_R = 27;
-const char* SUMMARY = MQTT_PREFIX "/summary";
+const char* P1 = MQTT_PREFIX "/places/P1/state";
+const char* P2 = MQTT_PREFIX "/places/P2/state";
 const char* COMMAND = MQTT_PREFIX "/access/command";
-const char* STATE   = MQTT_PREFIX "/access/state";
-const char* ACK     = MQTT_PREFIX "/access/ack";
+const char* STATE = MQTT_PREFIX "/access/state";
 
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
 LiquidCrystal_I2C lcd(0x27, 16, 2);
 
 bool opened = false;
-bool available = false;
-bool full = false;
-int freeSpots = 0;
-String freeIds;
-String bootId;
-unsigned long summaryAt = 0;
-int64_t serverTime = 0;
+String places[2] = {"HORS_LIGNE", "HORS_LIGNE"};
+unsigned long lastSeen[2] = {0, 0};
 
-// ---------- Barriere, LED et ecran ----------
+// Chaque place doit avoir envoyé une mesure récente.
+int countFree() {
+  int count = 0;
+  for (int i = 0; i < 2; i++) {
+    if (!mqtt.connected() || millis() - lastSeen[i] >= PLACE_TIMEOUT_MS)
+      places[i] = "HORS_LIGNE";
+    if (places[i] == "HORS_LIGNE") return -1;
+    if (places[i] == "LIBRE") count++;
+  }
+  return count;
+}
+
 void setBarrier(bool open) {
   // PWM 50 Hz sur 16 bits : 0,5 ms = 0 degre, 1,5 ms = 90 degres.
   const int CLOSED_PWM = 1638;
   const int OPEN_PWM = 4915;
   ledcWrite(0, open ? OPEN_PWM : CLOSED_PWM);
   opened = open;
-}
-
-bool fogOnline() {
-  return mqtt.connected() && serverTime > 0 && millis() - summaryAt < SUMMARY_TIMEOUT_MS;
-}
-
-void setLeds(bool online) {
-  digitalWrite(LED_G, online && available);
-  if (online) digitalWrite(LED_R, !available);
-  else digitalWrite(LED_R, (millis() / 400) % 2);  // rouge clignotant
 }
 
 void printLine(int row, String text) {
@@ -57,119 +53,63 @@ void printLine(int row, String text) {
   lcd.print(text);
 }
 
-void updateLcd(bool online) {
-  if (!online) printLine(0, "FOG HORS LIGNE");
-  else if (full) printLine(0, "PARKING COMPLET");
-  else if (!available) printLine(0, "CAPTEUR EN PANNE");
-  else printLine(0, "Libres : " + String(freeSpots) + " / 2");
-
-  if (opened) printLine(1, "Barriere ouverte");
-  else if (online && available) printLine(1, freeIds);
-  else printLine(1, "Places indispon.");
+void updateDisplay() {
+  int libres = countFree();
+  digitalWrite(LED_G, libres > 0);
+  digitalWrite(LED_R, libres == 0 || (libres < 0 && (millis() / 400) % 2));
+  if (libres < 0) printLine(0, "Indisponible");
+  else if (libres == 0) printLine(0, "Complet : 0 / 2");
+  else printLine(0, "Libres : " + String(libres) + " / 2");
+  printLine(1, opened ? "Barriere ouverte" : "Barriere fermee");
 }
 
-// ---------- Messages envoyes au Fog ----------
+// Publier la position commandée après chaque action et chaque seconde.
 void publishState() {
-  StaticJsonDocument<192> doc;
+  StaticJsonDocument<128> doc;
   doc["online"] = true;
   doc["barrier"] = opened ? "OPEN" : "CLOSED";
-  doc["bootId"] = bootId;
-
-  char payload[192];
-  serializeJson(doc, payload);
-  mqtt.publish(STATE, payload);
-}
-
-void sendAck(String id, bool ok) {
-  StaticJsonDocument<256> doc;
-  doc["id"] = id;
-  doc["ok"] = ok;
-  if (!ok) doc["reason"] = "Parking indisponible ou commande invalide";
-
-  char payload[256];
-  serializeJson(doc, payload);
-  mqtt.publish(ACK, payload);
-}
-
-// ---------- Messages recus du Fog ----------
-void readSummary(JsonDocument& doc) {
-  available = doc["available"] | false;
-  full = doc["full"] | false;
-  freeSpots = doc["libres"] | 0;
-  serverTime = doc["serverTime"].as<int64_t>();
-  summaryAt = millis();
-
-  freeIds = "";
-  for (const char* id : doc["freeIds"].as<JsonArray>()) {
-    if (freeIds.length() > 0) freeIds += " ";
-    freeIds += id;
-  }
-}
-
-bool canOpen(JsonDocument& doc) {
-  if (!fogOnline()) return false;
-  if (OPTIONAL_GUARDS && !available) return false;
-
-  // Utiliser l'heure du Fog pour ignorer les anciennes commandes.
-  int ttl = doc["ttlMs"] | 0;
-  if (ttl <= 0 || ttl > 10000) return false;
-  int64_t now = serverTime + (millis() - summaryAt);
-  int64_t age = now - doc["issuedAt"].as<int64_t>();
-  return age >= -2000 && age <= ttl;
-}
-
-void readCommand(JsonDocument& doc) {
-  String id = doc["id"] | "";
-  String action = doc["action"] | "";
-  if (id.length() != 36 || bootId != (doc["bootId"] | "")) return;
-
-  // MQTT peut livrer deux fois la meme commande. Renvoyer la reponse.
-  static String ids[8];
-  static bool results[8];
-  static int next = 0;
-  for (int i = 0; i < 8; i++) {
-    if (ids[i] == id) {
-      sendAck(id, results[i]);
-      return;
-    }
-  }
-
-  bool ok = action == "CLOSE" || (action == "OPEN" && canOpen(doc));
-  if (ok) {
-    setBarrier(action == "OPEN");
-    publishState();
-  }
-  ids[next] = id;
-  results[next] = ok;
-  next = (next + 1) % 8;
-  sendAck(id, ok);
+  char message[128];
+  serializeJson(doc, message);
+  mqtt.publish(STATE, message, false);
 }
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
-  StaticJsonDocument<768> doc;
+  StaticJsonDocument<192> doc;
   if (deserializeJson(doc, payload, length)) return;
+  String sujet = topic;
+  if (sujet == COMMAND) {
+    String action = doc["action"] | "";
+    if (action == "CLOSE") setBarrier(false);
+    if (action == "OPEN" && countFree() > 0) setBarrier(true);
+    publishState();
+    return;
+  }
 
-  if (String(topic) == SUMMARY) readSummary(doc);
-  else if (String(topic) == COMMAND) readCommand(doc);
+  // Les deux mesures arrivent directement du nœud Places.
+  if (sujet != P1 && sujet != P2) return;
+  int i = sujet == P1 ? 0 : 1;
+  String etat = doc["etat"] | "";
+  if (etat != "LIBRE" && etat != "OCCUPEE") etat = "HORS_LIGNE";
+  places[i] = etat;
+  lastSeen[i] = millis();
 }
 
 void connectMqtt() {
   static unsigned long lastAttempt = 0;
-  if (WiFi.status() != WL_CONNECTED || mqtt.connected()) return;
-  if (millis() - lastAttempt < 2000) return;
+  if (mqtt.connected()) return;
+  places[0] = places[1] = "HORS_LIGNE";
+  if (WiFi.status() != WL_CONNECTED || millis() - lastAttempt < 2000) return;
   lastAttempt = millis();
-  Serial.printf("MQTT connexion vers %s:%d...\n", MQTT_HOST, MQTT_PORT);
-
-  // Le broker signale au Fog une perte de connexion de l'ESP32.
-  String id = "access-17-" + bootId;
-  String offline = "{\"online\":false,\"barrier\":\"INCONNUE\",\"bootId\":\"" + bootId + "\"}";
-  if (mqtt.connect(id.c_str(), STATE, 1, false, offline.c_str())) {
+  // Le broker publie ce message si la connexion est perdue.
+  const char* offline = R"({"online":false,"barrier":"INCONNUE"})";
+  if (mqtt.connect("access-17", STATE, 1, false, offline)) {
     Serial.println("MQTT connecte");
-    mqtt.subscribe(SUMMARY, 1);
+    mqtt.subscribe(P1, 0);
+    mqtt.subscribe(P2, 0);
     mqtt.subscribe(COMMAND, 1);
     publishState();
   } else {
-    Serial.printf("MQTT echec, code = %d\n", mqtt.state());
+    Serial.printf("Erreur MQTT %d", mqtt.state());
   }
 }
 
@@ -186,37 +126,16 @@ void setup() {
   lcd.init();
   lcd.backlight();
 
-  bootId = String(esp_random(), HEX) + String(esp_random(), HEX);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMessage);
-  mqtt.setBufferSize(1024);
-  mqtt.setSocketTimeout(1);
-  mqtt.setKeepAlive(30);
 }
 
 void loop() {
-  static int lastWifiStatus = -1;
-  int wifiStatus = WiFi.status();
-  if (wifiStatus != lastWifiStatus) {
-    lastWifiStatus = wifiStatus;
-    Serial.printf("Wi-Fi statut = %d (3 = connecte)\n", wifiStatus);
-    if (wifiStatus == WL_CONNECTED)
-      Serial.println("IP ESP32 : " + WiFi.localIP().toString());
-  }
   connectMqtt();
   mqtt.loop();
+  updateDisplay();
 
-  bool online = fogOnline();
-  if (OPTIONAL_GUARDS && opened && !online) {
-    setBarrier(false);
-    if (mqtt.connected()) publishState();
-  }
-
-  setLeds(online);
-  updateLcd(online);
-
-  // Confirmer chaque seconde que le noeud est en ligne.
   static unsigned long lastPublish = 0;
   if (mqtt.connected() && millis() - lastPublish >= HEARTBEAT_MS) {
     lastPublish = millis();

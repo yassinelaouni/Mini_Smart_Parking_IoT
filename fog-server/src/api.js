@@ -7,13 +7,11 @@ function fail(status, message) {
   throw err;
 }
 
-function setupApi({ app, server, wss, config, client, spots, summary, snapshot, requestBarrier }) {
+function setupApi({ app, wss, config, client, spots, summary, snapshot, requestBarrier }) {
   app.use(cors());
   app.use(express.json({ limit: "8kb" }));
   app.use("/api", (req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
-    if (config.apiKey && req.get("x-api-key") !== config.apiKey)
-      return res.status(401).json({ error: "Clé API incorrecte" });
     next();
   });
   app.get("/api/sante", (req, res) =>
@@ -55,18 +53,20 @@ function setupApi({ app, server, wss, config, client, spots, summary, snapshot, 
       .status(err.status || 500)
       .json({ error: err.status ? err.message : "Erreur interne du serveur" });
   });
-  server.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url, "http://localhost");
-    if (
-      url.pathname !== "/ws" ||
-      (config.apiKey && url.searchParams.get("token") !== config.apiKey)
-    ) {
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
+  // Le même canal reçoit les commandes et diffuse les états.
+  wss.on("connection", (ws) => {
+    ws.send(JSON.stringify(snapshot()));
+    ws.on("error", (err) => console.warn(err.message));
+    ws.on("message", (message) => {
+      try {
+        const command = JSON.parse(message.toString());
+        requestBarrier(command?.action);
+      } catch (err) {
+        const error = err.status ? err.message : "Commande invalide";
+        ws.send(JSON.stringify({ type: "error", error }));
+      }
+    });
   });
-  wss.on("connection", (ws) => ws.send(JSON.stringify(snapshot())));
 }
 
 module.exports = { setupApi, fail };

@@ -1,19 +1,16 @@
-// Uses the same MQTT contract as the two ESP32 nodes. No direct writes to Fog state.
+// Démo locale des deux ESP32 via MQTT.
 const mqtt = require("mqtt");
-const { randomUUID } = require("node:crypto");
 
 function createSimulator(options = {}) {
   const prefix = options.prefix || process.env.MQTT_PREFIX || "parking/17";
-  const bootId = randomUUID();
   const client = mqtt.connect(
     options.mqttUrl || process.env.MQTT_URL || "mqtt://127.0.0.1:1883",
     {
       protocolVersion: 4,
-      clientId: `sim-17-${randomUUID().slice(0, 8)}`,
       reconnectPeriod: 500,
       will: {
         topic: `${prefix}/access/state`,
-        payload: JSON.stringify({ online: false, barrier: "INCONNUE", bootId }),
+        payload: JSON.stringify({ online: false, barrier: "INCONNUE" }),
         retain: false,
         qos: 1,
       },
@@ -21,15 +18,10 @@ function createSimulator(options = {}) {
   );
   const places = { "P1": "LIBRE", "P2": "LIBRE" };
   let barrier = "CLOSED";
-  let available = false;
-  let summaryAt = 0;
-  let closeAt = 0;
-  const seen = new Set();
-  const guards = options.optionalGuards ?? process.env.OPTIONAL_GUARDS === "1";
   function publish(suffix, data) {
     if (client.connected)
       client.publish(`${prefix}/${suffix}`, JSON.stringify(data), {
-        qos: 1,
+        qos: 0,
         retain: false,
       });
   }
@@ -39,7 +31,7 @@ function createSimulator(options = {}) {
         etat,
         distance: etat === "HORS_LIGNE" ? null : etat === "LIBRE" ? 120 : 20,
       });
-    publish("access/state", { online: true, barrier, bootId });
+    publish("access/state", { online: true, barrier });
   }
   function simulate(data) {
     if (data.type === "place" && Object.hasOwn(places, data.id))
@@ -48,13 +40,12 @@ function createSimulator(options = {}) {
       places["P1"] = "LIBRE";
       places["P2"] = "LIBRE";
       barrier = "CLOSED";
-      closeAt = 0;
     }
     telemetry();
   }
   client.on("connect", () => {
     client.subscribe(
-      [`${prefix}/summary`, `${prefix}/access/command`, `${prefix}/simulation`],
+      [`${prefix}/access/command`, `${prefix}/simulation`],
       { qos: 1 },
     );
     telemetry();
@@ -63,48 +54,21 @@ function createSimulator(options = {}) {
   client.on("message", (topic, payload, packet) => {
     try {
       const data = JSON.parse(payload.toString());
-      if (topic.endsWith("/summary")) {
-        available = data.available === true;
-        summaryAt = Date.now();
-      } else if (topic.endsWith("/simulation") && !packet.retain)
+      if (packet.retain) return;
+      if (topic.endsWith("/simulation")) {
         simulate(data);
-      else if (topic.endsWith("/access/command") && !packet.retain) {
-        if (seen.has(data.id)) return;
-        seen.add(data.id);
-        if (seen.size > 100) seen.delete(seen.values().next().value);
-        const valid =
-          data.bootId === bootId &&
-          ["OPEN", "CLOSE"].includes(data.action) &&
-          Date.now() - data.issuedAt <= data.ttlMs;
-        const ok =
-          valid &&
-          (data.action === "CLOSE" ||
-            ((!guards || available) && Date.now() - summaryAt < 5000));
-        if (ok) {
-          barrier = data.action === "OPEN" ? "OPEN" : "CLOSED";
-          closeAt =
-            barrier === "OPEN" ? Date.now() + (options.autoCloseMs || Infinity) : 0;
-        }
-        telemetry();
-        publish("access/ack", {
-          id: data.id,
-          ok,
-          reason: ok ? "" : "Parking indisponible ou commande expirée",
-        });
+        return;
       }
+      const states = Object.values(places);
+      const available = states.includes("LIBRE") && !states.includes("HORS_LIGNE");
+      if (data.action === "OPEN" && available) barrier = "OPEN";
+      if (data.action === "CLOSE") barrier = "CLOSED";
+      telemetry();
     } catch {
-      /* malformed packets cannot actuate */
+      console.warn("Message MQTT invalide");
     }
   });
-  const timer = setInterval(() => {
-    if (
-      barrier === "OPEN" &&
-      (Date.now() >= closeAt ||
-        (guards && (!client.connected || Date.now() - summaryAt > 5000)))
-    )
-      barrier = "CLOSED";
-    telemetry();
-  }, options.intervalMs || 1000);
+  const timer = setInterval(telemetry, options.intervalMs || 1000);
   return {
     simulate,
     async close() {

@@ -16,8 +16,4 @@
 #endif
 #define MQTT_PREFIX "parking/17"
 constexpr unsigned long HEARTBEAT_MS = 1000;
-constexpr unsigned long SUMMARY_TIMEOUT_MS = 5000;
-
-#ifndef OPTIONAL_GUARDS
-#define OPTIONAL_GUARDS 0
-#endif
+constexpr unsigned long PLACE_TIMEOUT_MS = 7000;

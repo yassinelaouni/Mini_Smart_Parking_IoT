@@ -91,8 +91,7 @@ void connectMqtt() {
   if (millis() - lastAttempt < 2000) return;
 
   lastAttempt = millis();
-  String id = "places-17-" + String((uint32_t)ESP.getEfuseMac(), HEX);
-  mqtt.connect(id.c_str());
+  if (mqtt.connect("places-17")) Serial.println("MQTT connecte");
 }
 
 void setup() {
