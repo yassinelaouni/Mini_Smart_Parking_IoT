@@ -70,7 +70,7 @@ void publishState() {
   doc["barrier"] = opened ? "OPEN" : "CLOSED";
   char message[128];
   serializeJson(doc, message);
-  mqtt.publish(STATE, message, false);
+  mqtt.publish(STATE, message, true);
 }
 
 void onMessage(char* topic, byte* payload, unsigned int length) {
@@ -102,10 +102,10 @@ void connectMqtt() {
   lastAttempt = millis();
   // Le broker publie ce message si la connexion est perdue.
   const char* offline = R"({"online":false,"barrier":"INCONNUE"})";
-  if (mqtt.connect("access-17", STATE, 1, false, offline)) {
+  if (mqtt.connect("access-17", STATE, 1, true, offline)) {
     Serial.println("MQTT connecte");
-    mqtt.subscribe(P1, 0);
-    mqtt.subscribe(P2, 0);
+    mqtt.subscribe(P1, 1);
+    mqtt.subscribe(P2, 1);
     mqtt.subscribe(COMMAND, 1);
     publishState();
   } else {

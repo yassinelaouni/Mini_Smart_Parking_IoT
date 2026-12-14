@@ -54,7 +54,7 @@ void publishState(int i) {
 
   char payload[128];
   serializeJson(doc, payload);
-  mqtt.publish(TOPIC[i], payload, false);
+  mqtt.publish(TOPIC[i], payload, true);
 }
 
 // Une mesure hors plage indique un capteur indisponible.

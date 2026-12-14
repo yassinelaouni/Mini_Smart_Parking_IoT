@@ -11,7 +11,7 @@ function createSimulator(options = {}) {
       will: {
         topic: `${prefix}/access/state`,
         payload: JSON.stringify({ online: false, barrier: "INCONNUE" }),
-        retain: false,
+        retain: true,
         qos: 1,
       },
     },
@@ -22,7 +22,7 @@ function createSimulator(options = {}) {
     if (client.connected)
       client.publish(`${prefix}/${suffix}`, JSON.stringify(data), {
         qos: 0,
-        retain: false,
+        retain: true,
       });
   }
   function telemetry() {

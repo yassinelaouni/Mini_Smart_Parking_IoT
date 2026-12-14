@@ -5,5 +5,13 @@
 **/storage/
 **/.env
 **/.env.local
+**/.env.*
+!**/.env.example
 **/local_config.h
+**/.vscode/
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
 *.log

@@ -19,7 +19,7 @@ Tous les topics commencent par `parking/17/`.
 | `access/command` | Fog → Accès | `{"action":"OPEN"}` ou `{"action":"CLOSE"}` |
 | `access/state` | Accès → Fog | `{"online":true,"barrier":"CLOSED"}` |
 
-Les ESP32 publient en QoS 0 à chaque changement et chaque seconde. Après environ sept secondes de silence, la donnée devient indisponible. Les messages sont non retenus pour éviter de reprendre une ancienne mesure ou de rejouer un ordre. La commande et le dernier message de déconnexion d’Accès utilisent le QoS 1. Répéter OPEN demande toujours la même position.
+Les ESP32 publient en QoS 0 à chaque changement et chaque seconde. Après environ sept secondes de silence, la donnée devient indisponible. Les états des places, de la barrière et le Last Will sont retenus pour les nouveaux abonnés. Le heartbeat renouvelle ces états. Après sept secondes sans nouveau message, ils deviennent hors ligne. Les commandes restent non retenues pour éviter leur répétition à la reconnexion. La commande et le dernier message de déconnexion d’Accès utilisent le QoS 1. Répéter OPEN demande toujours la même position.
 
 Le WebSocket `/ws` reçoit les deux mêmes actions et renvoie un état complet (`snapshot`) ou une erreur (`error`). Le bouton suit la position publiée. Le Fog et Accès autorisent OPEN si les deux places sont connues et au moins une est libre. CLOSE reste possible si le parking est complet. La commande est manuelle.
 

@@ -161,10 +161,9 @@ async function startServer(options = {}) {
       broadcast();
     }
   });
-  client.on("message", (topic, payload, packet) => {
+  client.on("message", (topic, payload) => {
     if (closing) return;
     try {
-      if (packet.retain) return; // Ignorer les anciens états du broker.
       const data = JSON.parse(payload.toString());
       const spot = spots.find(
         (p) => topic === `${config.prefix}/places/${p.id}/state`,
