@@ -42,9 +42,13 @@ async function startServer(options = {}) {
   // 1. Compter les places pour le téléphone.
   function summary() {
     const total = spots.length;
-    const freeIds = spots.filter(p => p.etat === "LIBRE").map(p => p.id);
+    const freeIds = [];
+    let occupees = 0;
+    for (const spot of spots) {
+      if (spot.etat === "LIBRE") freeIds.push(spot.id);
+      if (spot.etat === "OCCUPEE") occupees++;
+    }
     const libres = freeIds.length;
-    const occupees = spots.filter(p => p.etat === "OCCUPEE").length;
     const horsLigne = total - libres - occupees;
     return {
       total, libres, occupees, horsLigne, freeIds,
@@ -93,25 +97,18 @@ async function startServer(options = {}) {
 
   function updateSpot(spot, data) {
     if (!["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)) return;
-    if (
-      data.etat !== "HORS_LIGNE" &&
-      (typeof data.distance !== "number" ||
-        !Number.isFinite(data.distance) ||
-        data.distance < 0 ||
-        data.distance > 500)
-    )
-      return;
+    const offline = data.etat === "HORS_LIGNE";
+    if (!offline) {
+      if (!Number.isFinite(data.distance)) return;
+      if (data.distance < 0 || data.distance > 500) return;
+    }
+
+    const labels = { LIBRE: "Libre", OCCUPEE: "Occupée", HORS_LIGNE: "Hors ligne" };
     const previous = spot.etat;
-    Object.assign(spot, {
-      etat: data.etat,
-      state: {
-        LIBRE: "Libre",
-        OCCUPEE: "Occupée",
-        HORS_LIGNE: "Hors ligne",
-      }[data.etat],
-      distance: data.etat === "HORS_LIGNE" ? null : data.distance,
-      maj: new Date().toISOString(),
-    });
+    spot.etat = data.etat;
+    spot.state = labels[data.etat];
+    spot.distance = offline ? null : data.distance;
+    spot.maj = new Date().toISOString();
     if (previous !== spot.etat)
       store.add("place", `${spot.id} : ${spot.state}`, { ...spot });
     broadcast();
@@ -125,11 +122,9 @@ async function startServer(options = {}) {
       return;
     const previous = access.barrier;
     const wasOnline = access.online;
-    Object.assign(access, {
-      online: data.online,
-      barrier: data.barrier,
-      lastSeen: new Date().toISOString(),
-    });
+    access.online = data.online;
+    access.barrier = data.barrier;
+    access.lastSeen = new Date().toISOString();
     if (previous !== access.barrier || wasOnline !== access.online)
       store.add(
         "barrier",
@@ -151,10 +146,14 @@ async function startServer(options = {}) {
     broadcast();
   });
   client.on("error", (err) => console.error("MQTT :", err.message));
+  function markOffline(spot) {
+    spot.etat = "HORS_LIGNE";
+    spot.state = "Hors ligne";
+    spot.distance = null;
+  }
+
   client.on("offline", () => {
-    spots.forEach((p) =>
-      Object.assign(p, { etat: "HORS_LIGNE", state: "Hors ligne", distance: null }),
-    );
+    for (const spot of spots) markOffline(spot);
     access.online = false;
     access.barrier = "INCONNUE";
     if (!closing) {
@@ -176,35 +175,30 @@ async function startServer(options = {}) {
       console.error("Message MQTT ignoré :", err.message);
     }
   });
-  const staleTimer = setInterval(
-    () => {
-      // Sans nouvelle mesure, le capteur passe hors ligne.
-      for (const spot of spots)
-        if (
-          spot.etat !== "HORS_LIGNE" &&
-          Date.now() - Date.parse(spot.maj) > config.staleMs
-        ) {
-          Object.assign(spot, {
-            etat: "HORS_LIGNE",
-            state: "Hors ligne",
-            distance: null,
-          });
-          store.add("offline", `${spot.id} : capteur hors ligne`);
-        }
-      if (
-        access.online &&
-        Date.now() - Date.parse(access.lastSeen) > config.staleMs
-      ) {
-        access.online = false;
-        access.barrier = "INCONNUE";
-        store.add("offline", "Nœud accès hors ligne");
+
+  // Le Fog vérifie la date de réception du dernier message de chaque nœud.
+  function checkConnections() {
+    const limit = Date.now() - config.staleMs;
+    let changed = false;
+    for (const spot of spots) {
+      if (spot.etat !== "HORS_LIGNE" && Date.parse(spot.maj) < limit) {
+        markOffline(spot);
+        store.add("offline", `${spot.id} : capteur hors ligne`);
+        changed = true;
       }
-      broadcast();
-    },
-    Math.min(1000, config.staleMs / 2),
-  );
-  // 4. API REST et connexion WebSocket du téléphone.
-  setupApi({ app, server, wss, config, client, spots, summary, snapshot, requestBarrier });
+    }
+    if (access.online && Date.parse(access.lastSeen) < limit) {
+      access.online = false;
+      access.barrier = "INCONNUE";
+      store.add("offline", "Nœud accès hors ligne");
+      changed = true;
+    }
+    if (changed) broadcast();
+  }
+
+  const staleTimer = setInterval(checkConnections, Math.min(1000, config.staleMs));
+  // API REST et connexion WebSocket du téléphone.
+  setupApi({ app, wss, config, client, spots, summary, snapshot, requestBarrier });
 
   try {
     await new Promise((resolve, reject) => {

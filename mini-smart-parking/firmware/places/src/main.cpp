@@ -57,14 +57,17 @@ void publishState(int i) {
   mqtt.publish(TOPIC[i], payload, false);
 }
 
-// Renvoie true quand trois mesures confirment un nouvel etat.
+// Une mesure hors plage indique un capteur indisponible.
+Etat classifyDistance(float cm) {
+  if (cm < 2 || cm > 400) return HORS_LIGNE;
+  if (cm < THRESHOLD_CM) return OCCUPEE;
+  return LIBRE;
+}
+
+// Confirmer un changement après trois lectures consécutives.
 bool updatePlace(int i) {
   float cm = readCm(i);
-  Etat measured;
-  if (cm < 2 || cm > 400) measured = HORS_LIGNE;
-  else if (cm < THRESHOLD_CM) measured = OCCUPEE;
-  else measured = LIBRE;
-
+  Etat measured = classifyDistance(cm);
   if (measured == placeState[i]) {
     distanceCm[i] = cm;
     pendingCount[i] = 0;

@@ -7,7 +7,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { defaultServerUrl, type ParkingState, type Spot, useParking } from "../hooks/use-parking";
+import { type ParkingState, type Spot, useParking } from "../hooks/use-parking";
 
 import { colors, s } from "../../components/parking-styles";
 
@@ -19,15 +19,15 @@ function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
 }
 
 function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
-  const free = spot?.etat === "LIBRE";
-  const occupied = spot?.etat === "OCCUPEE";
-  const tone = free ? colors.green : occupied ? colors.red : colors.muted;
+  let tone = colors.muted;
+  if (spot?.etat === "LIBRE") tone = colors.green;
+  if (spot?.etat === "OCCUPEE") tone = colors.red;
   return (
     <View style={s.placeCard}>
       <Text style={s.placeTitle}>Place {number}</Text>
       <Icon name="car-outline" size={36} color={tone} />
       <Text style={[s.placeState, { color: tone }]}>
-        {free ? "Libre" : occupied ? "Occupée" : "Hors ligne"}
+        {spot?.state ?? "Hors ligne"}
       </Text>
       <Text style={s.placeId}>{spot?.id ?? `P${number}`}</Text>
     </View>
@@ -35,18 +35,34 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
 }
 
 export default function ParkingScreen() {
-  const { state, connection, error, sendBarrierCommand } = useParking(defaultServerUrl());
+  const { state, connection, error, sendBarrierCommand } = useParking();
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
 
-  const total = state?.summary.total ?? 2;
-  const free = state?.summary.libres ?? 0;
-  const occupied = state?.summary.occupees ?? 0;
-  const status = parkingStatus(live, state?.summary);
-  const barrier = accessOnline ? state?.access.barrier : "INCONNUE";
-  const action = barrier === "OPEN" ? "CLOSE" : barrier === "CLOSED" ? "OPEN" : null;
-  const canControl = action !== null;
-  const buttonLabel = action === "CLOSE" ? "Fermer la barrière" : action === "OPEN" ? "Ouvrir la barrière" : "Commande indisponible";
+  let connectionLabel = "Déconnecté";
+  if (connection === "connecting") connectionLabel = "Connexion au Fog…";
+  if (live) {
+    const mode = state?.mode === "simulation" ? "simulation" : "ESP32";
+    connectionLabel = `Connecté (${mode})`;
+  }
+
+  const summary = state?.summary;
+  const total = summary?.total ?? 2;
+  const free = summary?.libres ?? 0;
+  const occupied = summary?.occupees ?? 0;
+  const status = parkingStatus(live, summary);
+  const barrier = accessOnline && state ? state.access.barrier : "INCONNUE";
+  const isOpen = barrier === "OPEN";
+  const canControl = isOpen || barrier === "CLOSED";
+  let buttonLabel = "Commande indisponible";
+  if (barrier === "CLOSED") buttonLabel = "Ouvrir la barrière";
+  if (isOpen) buttonLabel = "Fermer la barrière";
+
+  function toggleBarrier() {
+    if (isOpen) sendBarrierCommand("CLOSE");
+    if (barrier === "CLOSED") sendBarrierCommand("OPEN");
+  }
+
   const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
 
   return (
@@ -62,11 +78,7 @@ export default function ParkingScreen() {
 
         <View style={s.connection}>
           <Text style={[s.connectionText, { color: live ? colors.green : colors.red }]}>
-            {live
-              ? `Connecté (${state?.mode === "simulation" ? "simulation" : "ESP32"})`
-              : connection === "connecting"
-                ? "Connexion au Fog…"
-                : "Déconnecté"}
+            {connectionLabel}
           </Text>
           {connection === "connecting" ? (
             <ActivityIndicator size="small" color={colors.green} />
@@ -116,19 +128,19 @@ export default function ParkingScreen() {
           <View style={s.barrierHeading}>
             <View>
               <Text style={s.barrierTitle}>Barrière</Text>
-              <Text style={s.barrierState}>{barrierLabels[barrier ?? "INCONNUE"]}</Text>
+              <Text style={s.barrierState}>{barrierLabels[barrier]}</Text>
             </View>
-            <Icon name={barrier === "OPEN" ? "gate-open" : "gate"} size={24} color={colors.ink} />
+            <Icon name={isOpen ? "gate-open" : "gate"} size={24} color={colors.ink} />
           </View>
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !canControl }}
             disabled={!canControl}
-            onPress={() => { if (action) sendBarrierCommand(action); }}
+            onPress={toggleBarrier}
             style={({ pressed }) => [s.openButton, !canControl && s.buttonDisabled, pressed && s.buttonPressed]}
           >
             <Text style={s.openButtonText}>{buttonLabel}</Text>
-            <Icon name={action === "CLOSE" ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
+            <Icon name={isOpen ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
           </Pressable>
           {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}
         </View>

@@ -28,7 +28,7 @@ export type ParkingState = {
     lastSeen: string | null;
   };
 };
-export function defaultServerUrl() {
+function defaultServerUrl() {
   if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
   if (Platform.OS === "web" && typeof window !== "undefined")
     return `http://${window.location.hostname}:3000`;
@@ -43,14 +43,30 @@ export function defaultServerUrl() {
   return "http://localhost:3000";
 }
 
-export function useParking(url: string) {
+export function useParking() {
+  const url = defaultServerUrl();
   const [state, setState] = useState<ParkingState | null>(null);
   const [connection, setConnection] = useState<
     "connecting" | "live" | "offline"
   >("connecting");
   const [error, setError] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
-  // 1. Le Fog envoie tout le parking à chaque mise à jour.
+
+  // Le Fog envoie soit une erreur, soit tout le parking.
+  function readMessage(text: string) {
+    try {
+      const message = JSON.parse(text);
+      if (message.type === "error") setError(message.error);
+      if (message.type === "snapshot") {
+        setState(message);
+        setConnection("live");
+      }
+    } catch {
+      setError("Message du Fog illisible");
+    }
+  }
+
+  // Ouvrir le WebSocket et réessayer après une coupure.
   useEffect(() => {
     const address = url.replace(/^http/, "ws") + "/ws";
     let socket: WebSocket;
@@ -75,19 +91,7 @@ export function useParking(url: string) {
       socket.onclose = reconnect;
       socket.onerror = () => socket.close();
       socket.onmessage = (event) => {
-        if (stopped) return;
-        try {
-          const parking = JSON.parse(event.data);
-          if (parking.type === "error") {
-            setError(parking.error);
-            return;
-          }
-          if (parking.type !== "snapshot") return;
-          setState(parking);
-          setConnection("live");
-        } catch {
-          // Attendre le prochain message si le JSON est invalide.
-        }
+        if (!stopped) readMessage(event.data);
       };
     }
 
