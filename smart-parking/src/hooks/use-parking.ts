@@ -43,8 +43,18 @@ function defaultServerUrl() {
   return "http://localhost:3000";
 }
 
+export type AuditEvent = {
+  id: number;
+  time: string;
+  type: string;
+  message: string;
+  detail: { source?: string; object?: string; result?: string };
+};
+
 export function useParking() {
   const url = defaultServerUrl();
+  const [admin, setAdmin] = useState(false);
+  const [events, setEvents] = useState<AuditEvent[]>([]);
   const [state, setState] = useState<ParkingState | null>(null);
   const [connection, setConnection] = useState<
     "connecting" | "live" | "offline"
@@ -56,7 +66,12 @@ export function useParking() {
   function readMessage(text: string) {
     try {
       const message = JSON.parse(text);
-      if (message.type === "error") setError(message.error);
+      if (message.type === "error") {
+        console.info("Fog", message.error);
+        setError(message.error);
+      }
+      if (message.type === "admin") setAdmin(true);
+      if (message.type === "audit") setEvents(message.events);
       if (message.type === "snapshot") {
         setState(message);
         setConnection("live");
@@ -75,6 +90,9 @@ export function useParking() {
 
     function reconnect() {
       if (stopped) return;
+      console.info("Coupure WebSocket");
+      setAdmin(false);
+      setEvents([]);
       setConnection("offline");
       setState(null);
       retry = setTimeout(connect, 2000);
@@ -88,6 +106,7 @@ export function useParking() {
         reconnect();
         return;
       }
+      socket.onopen = () => console.info("Connexion WebSocket");
       socket.onclose = reconnect;
       socket.onerror = () => socket.close();
       socket.onmessage = (event) => {
@@ -104,15 +123,19 @@ export function useParking() {
   }, [url]);
 
   // Le bouton envoie une action. Seul le retour MQTT actualise la position.
-  function sendBarrierCommand(action: "OPEN" | "CLOSE") {
+  function send(data: Record<string, string>) {
     const socket = socketRef.current;
     if (socket?.readyState !== WebSocket.OPEN) {
       setError("Connexion au Fog indisponible");
       return;
     }
     setError("");
-    socket.send(JSON.stringify({ action }));
+    socket.send(JSON.stringify(data));
+    if (data.type === "logout") {
+      setAdmin(false);
+      setEvents([]);
+    }
   }
 
-  return { state, connection, error, sendBarrierCommand };
+  return { state, connection, error, admin, events, send };
 }

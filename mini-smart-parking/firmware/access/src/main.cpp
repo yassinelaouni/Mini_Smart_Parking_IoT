@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "credentials.h"
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -80,7 +81,16 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   if (sujet == COMMAND) {
     String action = doc["action"] | "";
     if (action == "CLOSE") setBarrier(false);
-    if (action == "OPEN" && countFree() > 0) setBarrier(true);
+    if (action == "OPEN") {
+      String reason = doc["reason"] | "";
+      if (countFree() > 0 || reason == "SORTIE" || reason == "URGENCE")
+        setBarrier(true);
+      else {
+        Serial.println("Ouverture refusee");
+        mqtt.publish(MQTT_PREFIX "/access/rejection", "DENIED", false);
+      }
+    }
+    Serial.println(opened ? "Barriere ouverte" : "Barriere fermee");
     publishState();
     return;
   }
@@ -90,6 +100,9 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   int i = sujet == P1 ? 0 : 1;
   String etat = doc["etat"] | "";
   if (etat != "LIBRE" && etat != "OCCUPEE") etat = "HORS_LIGNE";
+  float cm = doc["distance"].as<float>();
+  if (!doc["distance"].is<float>() || cm < 2 || cm > 400 ||
+      (etat == "LIBRE") != (cm >= 50)) etat = "HORS_LIGNE";
   places[i] = etat;
   lastSeen[i] = millis();
 }
@@ -102,14 +115,14 @@ void connectMqtt() {
   lastAttempt = millis();
   // Le broker publie ce message si la connexion est perdue.
   const char* offline = R"({"online":false,"barrier":"INCONNUE"})";
-  if (mqtt.connect("access-17", STATE, 1, true, offline)) {
+  if (mqtt.connect("access-17", "access", MQTT_SECRET, STATE, 1, true, offline)) {
     Serial.println("MQTT connecte");
     mqtt.subscribe(P1, 1);
     mqtt.subscribe(P2, 1);
     mqtt.subscribe(COMMAND, 1);
     publishState();
   } else {
-    Serial.printf("Erreur MQTT %d", mqtt.state());
+    Serial.printf("Erreur MQTT %d\n", mqtt.state());
   }
 }
 

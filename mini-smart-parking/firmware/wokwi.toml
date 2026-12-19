@@ -1,0 +1,12 @@
+[wokwi]
+version = 1
+
+[[mcu]]
+part = "P1"
+firmware = "places/.pio/build/esp32/firmware.bin"
+elf = "places/.pio/build/esp32/firmware.elf"
+
+[[mcu]]
+part = "P2"
+firmware = "places-p2/.pio/build/esp32/firmware.bin"
+elf = "places-p2/.pio/build/esp32/firmware.elf"

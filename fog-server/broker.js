@@ -1,7 +1,7 @@
 const net = require("node:net");
 const aedes = require("aedes");
 
-async function createBroker(port = 1883, host = "0.0.0.0") {
+async function createBroker(port = 1883, host = "127.0.0.1") {
   const broker = aedes();
   const server = net.createServer(broker.handle);
   await new Promise((resolve, reject) => {

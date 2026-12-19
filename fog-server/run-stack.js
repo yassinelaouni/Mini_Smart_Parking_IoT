@@ -9,6 +9,10 @@ async function main() {
       services.push(broker);
       process.env.MQTT_URL = `mqtt://127.0.0.1:${broker.port}`;
     }
+    if (!process.env.ADMIN_TOKEN) {
+      process.env.ADMIN_TOKEN = require("node:crypto").randomBytes(12).toString("hex");
+      console.log("Jeton temporaire de démo :", process.env.ADMIN_TOKEN);
+    }
     const fog = await startServer({ simulation: true });
     services.push(fog);
     services.push(createSimulator());

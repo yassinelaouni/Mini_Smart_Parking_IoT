@@ -27,9 +27,15 @@ async function createStore(filename) {
       ]);
       flush();
     },
-    list(limit = 50) {
-      const stmt = db.prepare("SELECT * FROM events ORDER BY id DESC LIMIT ?");
-      stmt.bind([limit]);
+    list(limit = 50, type = "", source = "") {
+      // Un filtre PC regroupe les objets du poste, chaque trace garde sa source.
+      const stmt = db.prepare(`SELECT * FROM events
+        WHERE (? = '' OR type = ?)
+          AND (? = '' OR json_extract(detail, '$.source') = ?
+            OR (? = 'PC 1' AND json_extract(detail, '$.source') IN ('P1','P2'))
+            OR (? = 'PC 2' AND json_extract(detail, '$.source') = 'Acces'))
+        ORDER BY id DESC LIMIT ?`);
+      stmt.bind([type, type, source, source, source, source, limit]);
       const rows = [];
       while (stmt.step()) {
         const row = stmt.getAsObject();

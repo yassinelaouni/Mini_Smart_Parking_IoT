@@ -16,9 +16,23 @@ async function startServer(options = {}) {
     dbPath:
       process.env.DB_PATH ||
       path.join(__dirname, "..", "storage", "parking.sqlite"),
+    adminToken: process.env.ADMIN_TOKEN,
+    cooldownMs: 1500,
+    debounceMs: 150,
     ...options,
   };
   const store = await createStore(config.dbPath);
+  function audit(source, type, message, result = "OK") {
+    const objects = { P1: "capteur", P2: "capteur", Acces: "actionneur", Fog: "serveur Fog", Broker: "broker", Mobile: "client mobile" };
+    store.add(type, message, { source, object: objects[source] || "objet non autorisé", result });
+    console.info(source, type, result, message);
+  }
+  const previousFog = store.list(1, "", "Fog")[0];
+  if (previousFog?.type === "CONNEXION")
+    audit("Fog", "COUPURE", "Arrêt inattendu détecté au redémarrage", "ANOMALIE");
+  audit("Fog", "CONNEXION", "Démarrage");
+  // Les refus ACL de Mosquitto peuvent apparaître uniquement dans son fichier local.
+  const stopLogs = require("./broker-log")(config.logPath, audit);
   const spots = ["P1", "P2"].map((id) => ({
     id,
     etat: "HORS_LIGNE",
@@ -35,6 +49,9 @@ async function startServer(options = {}) {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 8192 });
   const client = mqtt.connect(config.mqttUrl, {
+    username: "fog",
+    password: config.password || process.env.MQTT_PASSWORD,
+    will: { topic: config.prefix + "/fog/state", payload: "offline", qos: 1, retain: true },
     protocolVersion: 4,
     reconnectPeriod: 1000,
   });
@@ -74,34 +91,43 @@ async function startServer(options = {}) {
       if (socket.readyState === WebSocket.OPEN) socket.send(payload);
   }
   // REST et WebSocket utilisent la même règle.
-  function requestBarrier(action) {
+  let lastCommand = 0;
+  function requestBarrier(action, reason) {
+    if (reason !== undefined && (action !== "OPEN" || !["SORTIE", "URGENCE"].includes(reason)))
+      fail(400, "Motif invalide");
     if (action !== "OPEN" && action !== "CLOSE")
       fail(400, "Action attendue : OPEN ou CLOSE");
     if (!client.connected || !access.online)
       fail(503, "Le nœud accès est hors ligne");
 
+    if (Date.now() - lastCommand < config.cooldownMs)
+      fail(429, "Attendez avant de renvoyer une commande");
     const parking = summary();
-    if (action === "OPEN" && parking.full)
+    if (action === "OPEN" && !reason && parking.full)
       fail(409, "Ouverture refusée : les deux places sont occupées");
-    if (action === "OPEN" && parking.horsLigne > 0)
+    if (action === "OPEN" && !reason && parking.horsLigne > 0)
       fail(409, "Ouverture refusée : capteur hors ligne");
 
     // Une commande ne doit jamais être rejouée à la reconnexion.
-    const command = { action };
+    lastCommand = Date.now();
+    const command = { action, reason };
     client.publish(config.prefix + "/access/command", JSON.stringify(command), {
       qos: 1, retain: false,
     });
-    store.add("command", action, command);
+    audit("Mobile", "TENTATIVE", "Commande transmise : " + action + " " + (reason || ""));
     return command;
   }
 
   function updateSpot(spot, data) {
-    if (!["LIBRE", "OCCUPEE", "HORS_LIGNE"].includes(data.etat)) return;
     const offline = data.etat === "HORS_LIGNE";
-    if (!offline) {
-      if (!Number.isFinite(data.distance)) return;
-      if (data.distance < 0 || data.distance > 500) return;
-    }
+    const cm = data.distance;
+    const valid = Number.isFinite(cm) && cm >= 2 && cm <= 400 &&
+      data.etat === (cm < 50 ? "OCCUPEE" : "LIBRE");
+    if (offline ? cm !== null : !valid)
+      return audit(spot.id, "ERREUR", "Mesure incohérente", "ANOMALIE");
+    if (valid && spot.etat !== "HORS_LIGNE" && spot.etat !== data.etat &&
+        Date.now() - Date.parse(spot.maj) < config.debounceMs)
+      return audit(spot.id, "ERREUR", "Rebond ignoré", "ANOMALIE");
 
     const labels = { LIBRE: "Libre", OCCUPEE: "Occupée", HORS_LIGNE: "Hors ligne" };
     const previous = spot.etat;
@@ -109,27 +135,26 @@ async function startServer(options = {}) {
     spot.state = labels[data.etat];
     spot.distance = offline ? null : data.distance;
     spot.maj = new Date().toISOString();
-    if (previous !== spot.etat)
-      store.add("place", `${spot.id} : ${spot.state}`, { ...spot });
+    if (previous !== spot.etat) {
+      const type = offline ? "COUPURE" : previous === "HORS_LIGNE" ? "CONNEXION" : "ETAT";
+      audit(spot.id, type, spot.state);
+    }
     broadcast();
   }
 
   function updateAccess(data) {
     if (
       typeof data.online !== "boolean" ||
-      !["OPEN", "CLOSED", "INCONNUE"].includes(data.barrier)
+      (data.online ? !["OPEN", "CLOSED"].includes(data.barrier) : data.barrier !== "INCONNUE")
     )
-      return;
+      return audit("Acces", "ERREUR", "État invalide", "ANOMALIE");
     const previous = access.barrier;
     const wasOnline = access.online;
     access.online = data.online;
     access.barrier = data.barrier;
     access.lastSeen = new Date().toISOString();
     if (previous !== access.barrier || wasOnline !== access.online)
-      store.add(
-        "barrier",
-        `Barrière : ${access.online ? access.barrier : "hors ligne"}`,
-      );
+      audit("Acces", !access.online ? "COUPURE" : wasOnline ? "ETAT" : "CONNEXION", access.barrier);
     broadcast();
   }
 
@@ -139,13 +164,16 @@ async function startServer(options = {}) {
       [
         `${config.prefix}/places/+/state`,
         accessTopic,
+        config.prefix + "/access/rejection",
+        "$SYS/broker/log/+",
       ],
       { qos: 1 },
     );
-    store.add("mqtt", "Fog connecté au broker");
+    client.publish(config.prefix + "/fog/state", "online", { retain: true, qos: 1 });
+    audit("Broker", "CONNEXION", "Fog connecté au broker");
     broadcast();
   });
-  client.on("error", (err) => console.error("MQTT :", err.message));
+  client.on("error", (err) => audit("Broker", "ERREUR", err.message, "ANOMALIE"));
   function markOffline(spot) {
     spot.etat = "HORS_LIGNE";
     spot.state = "Hors ligne";
@@ -157,21 +185,33 @@ async function startServer(options = {}) {
     access.online = false;
     access.barrier = "INCONNUE";
     if (!closing) {
-      store.add("mqtt", "Connexion au broker perdue");
+      audit("Broker", "COUPURE", "Connexion au broker perdue");
       broadcast();
     }
   });
   client.on("message", (topic, payload) => {
     if (closing) return;
+    if (topic.startsWith("$SYS/")) {
+      const line = payload.toString().slice(0, 350);
+      if (/denied|not authori[sz]ed|bad user|authenticat.*fail/i.test(line))
+        audit("Inconnu", "TENTATIVE", line, "DENIED");
+      else if (/new client connected|disconnected|timeout|closed its connection/i.test(line))
+        audit("Broker", /new client/i.test(line) ? "CONNEXION" : "COUPURE", line);
+      return;
+    }
+    if (topic.endsWith("/access/rejection"))
+      return audit("Acces", "TENTATIVE", "Ouverture refusée localement", "DENIED");
     try {
       const data = JSON.parse(payload.toString());
+      if (!data || typeof data !== "object") throw new Error();
       const spot = spots.find(
         (p) => topic === `${config.prefix}/places/${p.id}/state`,
       );
       if (spot) updateSpot(spot, data);
       else if (topic === accessTopic) updateAccess(data);
+      else audit("Inconnu", "ERREUR", "Topic inconnu", "ANOMALIE");
     } catch (err) {
-      console.error("Message MQTT ignoré :", err.message);
+      audit(topic === accessTopic ? "Acces" : topic.split("/").at(-2), "ERREUR", "JSON invalide", "ANOMALIE");
     }
   });
 
@@ -182,14 +222,14 @@ async function startServer(options = {}) {
     for (const spot of spots) {
       if (spot.etat !== "HORS_LIGNE" && Date.parse(spot.maj) < limit) {
         markOffline(spot);
-        store.add("offline", `${spot.id} : capteur hors ligne`);
+        audit(spot.id, "COUPURE", `${spot.id} : capteur hors ligne`);
         changed = true;
       }
     }
     if (access.online && Date.parse(access.lastSeen) < limit) {
       access.online = false;
       access.barrier = "INCONNUE";
-      store.add("offline", "Nœud accès hors ligne");
+      audit("Acces", "COUPURE", "Nœud accès hors ligne");
       changed = true;
     }
     if (changed) broadcast();
@@ -197,7 +237,7 @@ async function startServer(options = {}) {
 
   const staleTimer = setInterval(checkConnections, Math.min(1000, config.staleMs));
   // API REST et connexion WebSocket du téléphone.
-  setupApi({ app, wss, config, client, spots, summary, snapshot, requestBarrier });
+  setupApi({ audit, store, app, wss, config, client, spots, summary, snapshot, requestBarrier });
 
   try {
     await new Promise((resolve, reject) => {
@@ -209,6 +249,7 @@ async function startServer(options = {}) {
     clearInterval(staleTimer);
     await new Promise((resolve) => client.end(true, {}, resolve));
     wss.close();
+    stopLogs();
     store.close();
     throw err;
   }
@@ -218,10 +259,13 @@ async function startServer(options = {}) {
     async close() {
       closing = true;
       clearInterval(staleTimer);
+      audit("Fog", "COUPURE", "Arrêt du Fog");
+      if (client.connected) client.publish(config.prefix + "/fog/state", "offline", { retain: true });
       for (const socket of wss.clients) socket.terminate();
       await new Promise((resolve) => client.end(false, {}, resolve));
       await new Promise((resolve) => wss.close(resolve));
       await new Promise((resolve) => server.close(resolve));
+      stopLogs();
       store.close();
     },
   };

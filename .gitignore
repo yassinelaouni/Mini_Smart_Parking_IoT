@@ -15,3 +15,6 @@
 *.sqlite-wal
 *.sqlite-shm
 *.log
+
+**/credentials.h
+mini-smart-parking/infra/private/

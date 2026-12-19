@@ -5,6 +5,8 @@ services:
       - "1883:1883"
     volumes:
       - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./private/passwd:/mosquitto/config/passwd:ro
+      - ./parking.acl:/mosquitto/config/parking.acl:ro
       - mqtt-data:/mosquitto/data
     restart: unless-stopped
 volumes:

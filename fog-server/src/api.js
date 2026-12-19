@@ -7,7 +7,7 @@ function fail(status, message) {
   throw err;
 }
 
-function setupApi({ app, wss, config, client, spots, summary, snapshot, requestBarrier }) {
+function setupApi({ audit, store, app, wss, config, client, spots, summary, snapshot, requestBarrier }) {
   app.use(cors());
   app.use(express.json({ limit: "8kb" }));
   app.use("/api", (req, res, next) => {
@@ -28,8 +28,24 @@ function setupApi({ app, wss, config, client, spots, summary, snapshot, requestB
     res.status(spot ? 200 : 404).json(spot || { error: "Place inconnue" });
   });
   app.get("/api/synthese", (req, res) => res.json(summary()));
+  function checkAdmin(token) {
+    if (!config.adminToken || token !== config.adminToken)
+      fail(403, "Accès administrateur refusé");
+  }
+  function traceError(err, operation) {
+    const result = err.status === 429 ? "RATE_LIMITED" : "DENIED";
+    audit("Mobile", err.status === 503 ? "ERREUR" : "TENTATIVE", operation + " : " + err.message, result);
+  }
+  app.use(["/api/audit", "/api/barrier", "/api/simulation"], (req, res, next) => {
+    const auth = req.get("Authorization") || "";
+    checkAdmin(auth.startsWith("Bearer ") ? auth.slice(7) : "");
+    next();
+  });
+  app.get("/api/audit", (req, res) => {
+    res.json(store.list(100, String(req.query.type || ""), String(req.query.source || "")));
+  });
   app.post("/api/barrier", (req, res) => {
-    res.status(202).json(requestBarrier(req.body?.action));
+    res.status(202).json(requestBarrier(req.body?.action, req.body?.reason));
   });
   app.post("/api/simulation", (req, res) => {
     if (!config.simulation) fail(403, "Simulation désactivée");
@@ -49,19 +65,41 @@ function setupApi({ app, wss, config, client, spots, summary, snapshot, requestB
     res.status(202).json({ accepted: true });
   });
   app.use((err, req, res, next) => {
+    traceError(err, req.path);
     res
       .status(err.status || 500)
       .json({ error: err.status ? err.message : "Erreur interne du serveur" });
   });
   // Le même canal reçoit les commandes et diffuse les états.
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    let admin = false;
+    const peer = req.socket.remoteAddress + ":" + req.socket.remotePort;
+    audit("Mobile", "CONNEXION", peer);
+    ws.on("close", () => audit("Mobile", "COUPURE", peer));
     ws.send(JSON.stringify(snapshot()));
-    ws.on("error", (err) => console.warn(err.message));
+    ws.on("error", (err) => audit("Mobile", "ERREUR", err.message, "ANOMALIE"));
     ws.on("message", (message) => {
       try {
         const command = JSON.parse(message.toString());
-        requestBarrier(command?.action);
+        if (command?.type === "auth") {
+          admin = false;
+          checkAdmin(command.token);
+          admin = true;
+          audit("Mobile", "CONNEXION", "Admin " + peer);
+          return ws.send(JSON.stringify({ type: "admin" }));
+        }
+        if (command?.type === "logout") {
+          admin = false;
+          return;
+        }
+        if (!admin) fail(403, "Accès administrateur requis");
+        if (command.type === "audit") {
+          const events = store.list(100, String(command.filter || ""), String(command.source || ""));
+          return ws.send(JSON.stringify({ type: "audit", events }));
+        }
+        requestBarrier(command.action, command.reason);
       } catch (err) {
+        traceError(err.status ? err : new Error("JSON invalide"), peer);
         const error = err.status ? err.message : "Commande invalide";
         ws.send(JSON.stringify({ type: "error", error }));
       }

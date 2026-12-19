@@ -1,4 +1,4 @@
-# Mini-Smart Parking — Challenge I, groupe 17
+# Mini-Smart Parking — Challenge II, groupe 17
 
 ## Trois étapes à expliquer
 
@@ -14,8 +14,8 @@ Tous les topics commencent par `parking/17/`.
 
 | Topic | Émetteur → destinataires | Exemple |
 |---|---|---|
-| `places/P1/state` | Places → Accès et Fog | `{"etat":"LIBRE","distance":120}` |
-| `places/P2/state` | Places → Accès et Fog | `{"etat":"OCCUPEE","distance":15}` |
+| `places/P1/state` | ESP32 P1 → Accès et Fog | `{"etat":"LIBRE","distance":120}` |
+| `places/P2/state` | ESP32 P2 → Accès et Fog | `{"etat":"OCCUPEE","distance":15}` |
 | `access/command` | Fog → Accès | `{"action":"OPEN"}` ou `{"action":"CLOSE"}` |
 | `access/state` | Accès → Fog | `{"online":true,"barrier":"CLOSED"}` |
 
@@ -30,7 +30,7 @@ REST sur le port 3000 permet aussi de consulter `GET /api/sante`, `/api/state`, 
 Pré-requis : Node 22.13 ou plus (SDK 58 d’Expo). Terminal 1 :
 
 ```powershell
-cd "C:\Users\GROUP LAPTOPS\Desktop\S5\IoT\TP_IOT\TP_IOT\fog-server"
+cd "fog-server"
 npm install
 npm run demo
 ```
@@ -38,7 +38,7 @@ npm run demo
 Terminal 2 :
 
 ```powershell
-cd "C:\Users\GROUP LAPTOPS\Desktop\S5\IoT\TP_IOT\TP_IOT\smart-parking"
+cd "smart-parking"
 npm install
 npx expo start --port 8080
 ```
@@ -55,15 +55,25 @@ La démo Node sert à vérifier le tableau de bord sans appareils physiques ; le
 
 Les deux PC et le téléphone doivent pouvoir joindre le PC central sur le LAN. Réserver son adresse, par exemple `192.168.1.10`. Autoriser les ports TCP 1883 (MQTT) et 3000 (API/WebSocket) sur le pare-feu Windows pour le réseau privé.
 
-### PC 2 — Mosquitto et Fog
+### PC central — Mosquitto Windows et Fog
 
-Installer Mosquitto ou lancer Docker Desktop, puis depuis `mini-smart-parking/infra` :
+Depuis `mini-smart-parking/infra`, avec Mosquitto installé dans Program Files, arrêter l’ancien broker de TP puis lancer ces commandes dans PowerShell administrateur.
 
 ```powershell
-docker compose up -d
+Stop-Service mosquitto -ErrorAction SilentlyContinue
+node setup.cjs
+& "C:\Program Files\mosquitto\mosquitto.exe" -c private/windows.conf
 ```
 
-La configuration Mosquitto écoute sur le LAN et autorise les clients anonymes pour le réseau de TP. N’exposez pas ce broker sur Internet.
+Laisser ce terminal ouvert. Le script génère une seule fois les comptes dans `private/accounts.json`, puis écrit les mots de passe du broker et les trois fichiers `src/credentials.h`. Distribuer en privé à chaque carte uniquement son fichier avant compilation. Exécuter le script sur le PC central uniquement. Les fichiers générés sont ignorés par Git. Les ACL de `parking.acl` limitent chaque capteur à sa place et réservent la commande au Fog.
+
+### Client et administration
+
+Le client consulte les états. Sur le PC central, lire la valeur `admin` de `private/accounts.json`, puis la saisir dans le champ masqué du téléphone. Le jeton reste en mémoire le temps de la saisie. Une reconnexion rétablit le mode client. La démo Node locale affiche son propre jeton temporaire.
+
+Le Fog valide le jeton sur WebSocket avec `{"type":"auth","token":"..."}`. En REST, fournir `Authorization: Bearer <jeton>` pour les commandes, la simulation et `GET /api/audit?type=TENTATIVE&source=Mobile`. Après une commande acceptée, attendre 1,5 seconde. Une entrée ordinaire exige deux capteurs disponibles et une place libre. Les actions admin SORTIE et URGENCE autorisent une ouverture exceptionnelle même à saturation ou en cas de capteur indisponible. Exemple MQTT et WebSocket : `{"action":"OPEN","reason":"SORTIE"}`.
+
+Le journal admin affiche les 100 dernières traces correspondant aux filtres. PC 1 regroupe P1 et P2, PC 2 désigne Accès. Les objets gardent leur identité en SQLite. Les journaux locaux sont disponibles sur les consoles série, Expo, Fog et dans `infra/private/broker.log` sous Windows. Le Fog importe les nouveaux refus du broker pendant son fonctionnement. Utiliser un LAN de TP de confiance, les transports MQTT et WebSocket sont en clair.
 
 Démarrer Fog depuis `fog-server` :
 
@@ -78,9 +88,15 @@ npm start
 
 Fog et Mosquitto tournent sur ce même PC. `127.0.0.1` est leur liaison locale ; les ESP32 et Wokwi configurent le broker avec l’adresse LAN du PC central.
 
-### PC 1 — ESP32 des deux places
+### PC 1 — Deux ESP32 indépendants pour P1 et P2
 
-Dans `firmware/places/`, copier `../common/local_config.example.h` vers `../common/local_config.h`, puis conserver le Wi-Fi virtuel Wokwi-GUEST et renseigner le broker LAN :
+Pour afficher les deux places ensemble, ouvrir le dossier `firmware` dans VS Code. Après configuration des identifiants, compiler avec `pio run -d places` puis `pio run -d places-p2`. Lancer **Wokwi: Start Simulator** depuis ce dossier. Ouvrir Accès séparément. Arrêter les simulations individuelles de P1 et P2 avant de lancer la vue commune pour éviter les doublons MQTT.
+
+#### Variante avec deux fenêtres pour les places
+
+Ouvrir `firmware/places/` (P1) et `firmware/places-p2/` (P2) dans deux fenêtres VS Code. Chaque carte possède un HC-SR04 et deux LED. Les broches et le topic sont définis dans chaque `src/main.cpp`. Le programme commun est dans `firmware/common/place.h`.
+
+Créer `firmware/common/local_config.h` sur chaque PC et renseigner le broker LAN.
 
 ```cpp
 #define WIFI_SSID "Wokwi-GUEST"
@@ -89,17 +105,17 @@ Dans `firmware/places/`, copier `../common/local_config.example.h` vers `../comm
 #define MQTT_PORT 1883
 ```
 
-Compiler le dossier PlatformIO et ouvrir ce dossier dans VS Code avec l’extension PlatformIO et Wokwi :
+Dans chaque fenêtre, compiler depuis le terminal puis lancer le simulateur.
 
 ```powershell
 pio run
 ```
 
-Lancer **Wokwi: Start Simulator**.
+Lancer **Wokwi: Start Simulator** dans les deux fenêtres. Régler P1 à 30 cm et P2 à 120 cm pour vérifier que seule P1 devient occupée.
 
 ### PC 2 — ESP32 d’accès
 
-Dans `firmware/access/`, faire sa propre copie de `../common/local_config.example.h` sous `../common/local_config.h`. Conserver Wokwi-GUEST et renseigner l’adresse LAN du PC central. Compiler avec `pio run`, ouvrir le dossier dans VS Code, puis lancer Wokwi. Les firmwares lisent la configuration locale sans qu’elle soit ajoutée au dépôt.
+Dans `firmware/access/`, créer `../common/local_config.h` comme ci-dessus. Conserver Wokwi-GUEST et renseigner l’adresse LAN du PC central. Compiler avec `pio run`, ouvrir le dossier dans VS Code, puis lancer Wokwi. Les firmwares lisent la configuration locale sans qu’elle soit ajoutée au dépôt.
 
 **Réseau Wokwi :** le réseau public de simulation ne peut pas entrer sur le LAN pour joindre Mosquitto. Pour la démonstration Wokwi distribuée, activer la passerelle privée Wokwi IoT, puis configurer `MQTT_HOST` sur `192.168.1.10`. Si la passerelle privée n’est pas disponible avec la licence utilisée, exécuter le firmware sur les ESP32 physiques, ou utiliser la démo Node sur un seul PC.
 

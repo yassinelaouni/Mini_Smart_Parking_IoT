@@ -21,7 +21,7 @@ test("Places → MQTT → Fog → téléphone → barrière", async (t) => {
   const broker = await createBroker(0, "127.0.0.1");
   const mqttUrl = "mqtt://127.0.0.1:" + broker.port;
   const fog = await startServer({
-    port: 0, mqttUrl, dbPath: ":memory:", simulation: true, staleMs: 600,
+    port: 0, mqttUrl, dbPath: ":memory:", simulation: true, staleMs: 600, adminToken: "test", cooldownMs: 0, debounceMs: 0,
   });
   const sim = createSimulator({ mqttUrl, intervalMs: 80 });
   const base = "127.0.0.1:" + fog.port;
@@ -30,10 +30,12 @@ test("Places → MQTT → Fog → téléphone → barrière", async (t) => {
   const commands = [];
   observer.on("message", (topic, message) => commands.push(JSON.parse(message)));
   let state;
-  let error;
+  let error, admin, events;
   ws.on("message", (message) => {
     const data = JSON.parse(message);
     if (data.type === "snapshot") state = data;
+    else if (data.type === "admin") admin = true;
+    else if (data.type === "audit") events = data.events;
     else error = data.error;
   });
   let stopped = false;
@@ -49,10 +51,17 @@ test("Places → MQTT → Fog → téléphone → barrière", async (t) => {
   await until(() => state?.summary.libres === 2 && state.access.online);
   function post(action) {
     return fetch("http://" + base + "/api/barrier", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { Authorization: "Bearer test", "Content-Type": "application/json" },
       body: JSON.stringify({ action }),
     });
   }
+  assert.equal((await fetch("http://" + base + "/api/audit")).status, 403);
+  ws.send('{"action":"OPEN"}');
+  await until(() => error);
+  assert.match(error, /administrateur/);
+  error = null;
+  ws.send('{"type":"auth","token":"test"}');
+  await until(() => admin);
   assert.equal((await post("INVALID")).status, 400);
   ws.send('{"action":"OPEN"}');
   await until(() => state.access.barrier === "OPEN");
@@ -64,11 +73,17 @@ test("Places → MQTT → Fog → téléphone → barrière", async (t) => {
   ws.send('{"action":"OPEN"}');
   await until(() => error);
   assert.match(error, /occupées/);
+  ws.send('{"type":"audit","filter":"TENTATIVE","source":"Mobile"}');
+  await until(() => events);
+  assert.equal(events[0].detail.result, "DENIED");
+  assert.ok(events.every(e => e.type === "TENTATIVE" && e.detail.source === "Mobile"));
+  ws.send('{"action":"OPEN","reason":"SORTIE"}');
+  await until(() => state.access.barrier === "OPEN" && commands.length === 3);
   sim.simulate({ type: "place", id: "P1", etat: "LIBRE" });
   sim.simulate({ type: "place", id: "P2", etat: "HORS_LIGNE" });
   await until(() => state.summary.horsLigne === 1);
   assert.equal((await post("OPEN")).status, 409);
-  assert.deepEqual(commands, [{ action: "OPEN" }, { action: "CLOSE" }]);
+  assert.deepEqual(commands, [{ action: "OPEN" }, { action: "CLOSE" }, {action:"OPEN",reason:"SORTIE"}]);
   await sim.close();
   stopped = true;
   await until(() => !state.access.online && state.summary.horsLigne === 2);
@@ -106,4 +121,20 @@ test("historique SQLite conservé après redémarrage", async () => {
   reopened.close();
   fs.unlinkSync(filename);
   fs.rmdirSync(directory);
+});
+
+test("Une rafale de commandes admin est bloquée et journalisée", async t => {
+  const broker = await createBroker(0, "127.0.0.1");
+  const mqttUrl = "mqtt://127.0.0.1:" + broker.port;
+  const fog = await startServer({port: 0, mqttUrl, dbPath: ":memory:", adminToken: "test"});
+  const sim = createSimulator({mqttUrl, intervalMs: 80});
+  t.after(async () => { await sim.close(); await fog.close(); await broker.close(); });
+  await until(() => fog.snapshot().access.online);
+  const base = "http://127.0.0.1:" + fog.port;
+  const headers = { Authorization: "Bearer test", "Content-Type": "application/json" };
+  const request = {method:"POST", headers, body: JSON.stringify({action:"CLOSE"})};
+  assert.equal((await fetch(base + "/api/barrier", request)).status, 202);
+  assert.equal((await fetch(base + "/api/barrier", request)).status, 429);
+  const events = await (await fetch(base + "/api/audit?type=TENTATIVE", {headers})).json();
+  assert.equal(events[0].detail.result, "RATE_LIMITED");
 });

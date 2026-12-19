@@ -61,7 +61,7 @@ function createSimulator(options = {}) {
       }
       const states = Object.values(places);
       const available = states.includes("LIBRE") && !states.includes("HORS_LIGNE");
-      if (data.action === "OPEN" && available) barrier = "OPEN";
+      if (data.action === "OPEN" && (available || ["SORTIE", "URGENCE"].includes(data.reason))) barrier = "OPEN";
       if (data.action === "CLOSE") barrier = "CLOSED";
       telemetry();
     } catch {

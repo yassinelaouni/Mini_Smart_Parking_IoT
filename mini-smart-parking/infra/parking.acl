@@ -1,0 +1,19 @@
+user P1
+topic write parking/17/places/P1/state
+
+user P2
+topic write parking/17/places/P2/state
+
+user access
+topic read parking/17/places/+/state
+topic read parking/17/access/command
+topic write parking/17/access/state
+topic write parking/17/access/rejection
+
+user fog
+topic read parking/17/places/+/state
+topic read parking/17/access/state
+topic read parking/17/access/rejection
+topic write parking/17/access/command
+topic write parking/17/fog/state
+topic read $SYS/broker/log/+

@@ -1,6 +1,7 @@
+import { useState } from "react";
 import Icon from "@expo/vector-icons/MaterialCommunityIcons";
 import {
-  ActivityIndicator,
+  ActivityIndicator, Button, TextInput,
   Pressable,
   ScrollView,
   Text,
@@ -35,7 +36,18 @@ function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
 }
 
 export default function ParkingScreen() {
-  const { state, connection, error, sendBarrierCommand } = useParking();
+  const { state, connection, error, admin, events, send } = useParking();
+  const [token, setToken] = useState("");
+  const [filter, setFilter] = useState("");
+  const [source, setSource] = useState("");
+  const [showAudit, setShowAudit] = useState(false);
+
+  function loadAudit(type: string, origin: string) {
+    setFilter(type);
+    setSource(origin);
+    setShowAudit(true);
+    send({ type: "audit", filter: type, source: origin });
+  }
   const live = connection === "live" && !!state?.mqtt;
   const accessOnline = live && !!state?.access.online;
 
@@ -59,8 +71,8 @@ export default function ParkingScreen() {
   if (isOpen) buttonLabel = "Fermer la barrière";
 
   function toggleBarrier() {
-    if (isOpen) sendBarrierCommand("CLOSE");
-    if (barrier === "CLOSED") sendBarrierCommand("OPEN");
+    if (isOpen) send({ action: "CLOSE" });
+    if (barrier === "CLOSED") send({ action: "OPEN" });
   }
 
   const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
@@ -132,7 +144,7 @@ export default function ParkingScreen() {
             </View>
             <Icon name={isOpen ? "gate-open" : "gate"} size={24} color={colors.ink} />
           </View>
-          <Pressable
+          {admin && <Pressable
             accessibilityRole="button"
             accessibilityState={{ disabled: !canControl }}
             disabled={!canControl}
@@ -141,8 +153,54 @@ export default function ParkingScreen() {
           >
             <Text style={s.openButtonText}>{buttonLabel}</Text>
             <Icon name={isOpen ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
-          </Pressable>
+          </Pressable>}
+          {admin && barrier === "CLOSED" && (
+            <View style={s.statsRow}>
+              {["SORTIE", "URGENCE"].map(reason => (
+                <Button key={reason} title={"Ouvrir · " + reason}
+                  onPress={() => send({ action: "OPEN", reason })} />
+              ))}
+            </View>
+          )}
           {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}
+        </View>
+        <View style={s.barrierCard}>
+          <Text style={s.barrierTitle}>{admin ? "Administration" : "Vue client"}</Text>
+          {!admin ? (
+            <>
+              <TextInput secureTextEntry value={token} onChangeText={setToken}
+                autoCapitalize="none" autoCorrect={false} placeholder="Jeton administrateur"
+                accessibilityLabel="Jeton administrateur" style={{padding: 12, borderWidth: 1, borderRadius: 10, borderColor: "#bccbd2"}} />
+              <Button title="Accès admin" disabled={!token || connection !== "live"}
+                onPress={() => { send({type: "auth", token}); setToken(""); setShowAudit(false); }} />
+            </>
+          ) : (
+            <>
+              <Button title="Revenir au mode client" onPress={() => send({type: "logout"})} />
+              <Button title={showAudit ? "Actualiser le journal" : "Journal global"}
+                onPress={() => loadAudit(filter, source)} />
+              {showAudit && <>
+                <Text style={s.barrierTitle}>Type</Text>
+                <View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
+                  {["", "CONNEXION", "COUPURE", "TENTATIVE", "ERREUR", "ETAT"].map(t =>
+                    <Button key={t} title={t || "Tous"} color={filter === t ? colors.green : colors.muted}
+                      onPress={() => loadAudit(t, source)} />)}
+                </View>
+                <Text style={s.barrierTitle}>Source</Text>
+                <View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
+                  {["", "PC 1", "PC 2", "P1", "P2", "Acces", "Fog", "Broker", "Mobile", "Inconnu"].map(o =>
+                    <Button key={o} title={o || "Toutes"} color={source === o ? colors.green : colors.muted}
+                      onPress={() => loadAudit(filter, o)} />)}
+                </View>
+                {!events.length && <Text>Aucun événement</Text>}
+                {events.map(e => <View key={e.id} style={{paddingVertical:8,borderTopWidth:1,borderColor:"#dce5ea"}}>
+                  <Text style={s.barrierTitle}>{e.detail.source} · {e.type} · {e.detail.result}</Text>
+                  <Text>{new Date(e.time).toLocaleString()} · {e.detail.object}</Text>
+                  <Text>{e.message}</Text>
+                </View>)}
+              </>}
+            </>
+          )}
         </View>
       </ScrollView>
 

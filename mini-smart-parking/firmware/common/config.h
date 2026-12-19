@@ -15,5 +15,7 @@
 #define MQTT_PORT 1883
 #endif
 #define MQTT_PREFIX "parking/17"
-constexpr unsigned long HEARTBEAT_MS = 1000;
+#ifndef HEARTBEAT_MS
+#define HEARTBEAT_MS 1000
+#endif
 constexpr unsigned long PLACE_TIMEOUT_MS = 7000;
