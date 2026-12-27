@@ -1,37 +1,101 @@
-import { useState } from "react";
+import { Action, Filter, Feed, nameOf } from "../components/ParkingControls";
+import { useEffect, useState } from "react";
 import Icon from "@expo/vector-icons/MaterialCommunityIcons";
 import {
-  ActivityIndicator, Button, TextInput,
+  useWindowDimensions,
+  ActivityIndicator,
+  TextInput,
   Pressable,
   ScrollView,
   Text,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { type ParkingState, type Spot, useParking } from "../hooks/use-parking";
+import { type Spot, useParking } from "../hooks/use-parking";
 
-import { colors, s } from "../../components/parking-styles";
+import { colors } from "../../components/parking-styles";
+import { s } from "../../components/overview-styles";
 import AdminDashboard from "../components/AdminDashboard";
 
-function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
-  if (!live || !summary || summary.horsLigne > 0)
-    return { label: "Indisponible", color: colors.muted };
-  if (summary.full) return { label: "Complet", color: colors.red };
-  return { label: "Places disponibles", color: colors.green };
+function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
+  const free = spot?.etat === "LIBRE";
+  const taken = spot?.etat === "OCCUPEE";
+  const tone = free ? colors.green : taken ? colors.red : colors.muted;
+  const backgroundColor = free ? "#def8ed" : taken ? "#ffe9eb" : "#eef2f7";
+  return (
+    <View style={[s.card, { flex: 1 }]}>
+      <View style={s.row}>
+        <Text style={s.id}>P{number}</Text>
+        <View style={[s.badge, { backgroundColor }]}>
+          <Icon
+            name={free ? "check-circle" : taken ? "car" : "wifi-off"}
+            color={tone}
+            size={16}
+          />
+          <Text style={[s.bold, { color: tone }]}>
+            {spot?.state ?? "Hors ligne"}
+          </Text>
+        </View>
+      </View>
+      <View
+        style={[
+          s.bay,
+          {
+            backgroundColor,
+            borderColor: free ? "#80d8b9" : taken ? "#f6abb3" : "#c2cedc",
+          },
+        ]}
+      >
+        <Icon
+          name={taken ? "car-side" : free ? "parking" : "wifi-off"}
+          size={44}
+          color={tone}
+        />
+      </View>
+      <View style={s.inline}>
+        <Icon name="signal-distance-variant" size={18} color={colors.muted} />
+        <Text style={s.note}>
+          {spot?.distance == null
+            ? "Sans mesure"
+            : Math.round(spot.distance * 10) / 10 + " cm"}
+        </Text>
+      </View>
+    </View>
+  );
 }
 
-function PlaceCard({ spot, number }: { spot?: Spot; number: number }) {
-  let tone = colors.muted;
-  if (spot?.etat === "LIBRE") tone = colors.green;
-  if (spot?.etat === "OCCUPEE") tone = colors.red;
+function Skyline() {
   return (
-    <View style={s.placeCard}>
-      <Text style={s.placeTitle}>Place {number}</Text>
-      <Icon name="car-outline" size={36} color={tone} />
-      <Text style={[s.placeState, { color: tone }]}>
-        {spot?.state ?? "Hors ligne"}
-      </Text>
-      <Text style={s.placeId}>{spot?.id ?? `P${number}`}</Text>
+    <View accessible={false} pointerEvents="none" style={s.scene}>
+      {[65, 101, 80, 130, 88, 155, 112, 72].map((height, i) => (
+        <View
+          key={i}
+          style={{
+            width: 36,
+            height,
+            backgroundColor: i % 2 ? "#254576" : "#2e5082",
+            alignItems: "center",
+            gap: 9,
+            paddingTop: 10,
+          }}
+        >
+          {[0, 1, 2].map((j) => (
+            <View
+              key={j}
+              style={{ height: 5, width: 16, backgroundColor: "#42679a" }}
+            />
+          ))}
+        </View>
+      ))}
+      <View style={s.pole} />
+      <View style={s.sign}>
+        <Text style={{ fontSize: 43, fontWeight: "900", color: "#132b50" }}>
+          P
+        </Text>
+      </View>
+      <View style={{ position: "absolute", bottom: -30, right: 32 }}>
+        <Icon name="car-side" color="#ecf5ff" size={168} />
+      </View>
     </View>
   );
 }
@@ -63,7 +127,7 @@ export default function ParkingScreen() {
   const total = summary?.total ?? 2;
   const free = summary?.libres ?? 0;
   const occupied = summary?.occupees ?? 0;
-  const status = parkingStatus(live, summary);
+
   const barrier = accessOnline && state ? state.access.barrier : "INCONNUE";
   const isOpen = barrier === "OPEN";
   const canControl = isOpen || barrier === "CLOSED";
@@ -76,148 +140,337 @@ export default function ParkingScreen() {
     if (barrier === "CLOSED") send({ action: "OPEN" });
   }
 
-  const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
+  const barrierLabels = {
+    OPEN: "Ouverte",
+    CLOSED: "Fermée",
+    INCONNUE: "Inconnue",
+  };
+  const [emergency, confirmEmergency] = useState(false);
+  const [login, setLogin] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const width = useWindowDimensions().width;
+  const small = mounted && width < 600;
+  function authenticate() {
+    if (token.trim() && connection === "live") {
+      setToken(token.trim());
+      send({ type: "auth", token: token.trim() });
+      setShowAudit(false);
+    }
+  }
+  if (!mounted) return <View style={[s.safe,{justifyContent:"center"}]}><ActivityIndicator /></View>;
   if (showDashboard && admin) {
     return (
-        <SafeAreaView style={{ flex: 1 }}>
-            <AdminDashboard
-                token={token}
-                onBack={() => setShowDashboard(false)}
-            />
-        </SafeAreaView>
+      <SafeAreaView style={{ flex: 1 }}>
+        <AdminDashboard token={token} onBack={() => setShowDashboard(false)} />
+      </SafeAreaView>
     );
   }
 
   return (
     <SafeAreaView style={s.safe}>
-      <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-        <View style={s.header}>
-          <Icon name="car-outline" size={28} color={colors.ink} />
-          <View style={s.headerText}>
-            <Text style={s.title}>Smart Parking</Text>
-            <Text style={s.subtitle}>Tableau de bord</Text>
-          </View>
-        </View>
-
-        <View style={s.connection}>
-          <Text style={[s.connectionText, { color: live ? colors.green : colors.red }]}>
-            {connectionLabel}
-          </Text>
-          {connection === "connecting" ? (
-            <ActivityIndicator size="small" color={colors.green} />
-          ) : (
-            <Icon name={live ? "wifi" : "wifi-off"} size={17} color={live ? colors.green : colors.red} />
-          )}
-        </View>
-
-        <View style={s.globalCard}>
-          <Text style={s.cardEyebrow}>ÉTAT GLOBAL DU PARKING</Text>
-          <Text style={[s.globalStatus, { color: status.color }]}>{status.label}</Text>
-          <View style={s.countRow}>
-            <Text style={s.countNumber}>{state ? free : "—"}</Text>
-            <Text style={s.countDivider}> / </Text>
-            <Text style={s.countTotal}>{total}</Text>
-          </View>
-          <Text style={s.countCaption}>Places libres</Text>
-          <View style={s.progressTrack}>
-            <View style={[s.progressFill, { width: `${state ? (free / total) * 100 : 0}%`, backgroundColor: status.color }]} />
-          </View>
-        </View>
-
-        {!!error && (
-          <View accessibilityRole="alert" style={s.errorBox}>
-            <Text style={s.errorText}>{error}</Text>
-          </View>
-        )}
-
-        <View style={s.placesRow}>
-          <PlaceCard number={2} spot={state?.spots.find((item) => item.id === "P2")} />
-          <PlaceCard number={1} spot={state?.spots.find((item) => item.id === "P1")} />
-        </View>
-
-        <Text style={s.sectionTitle}>Statistiques</Text>
-        <View style={s.statsRow}>
-          <View style={s.statCard}>
-            <Text style={s.statLabel}>Places occupées</Text>
-            <Text style={[s.statValue, { color: colors.red }]}>{state ? occupied : "—"}</Text>
-          </View>
-          <View style={s.statCard}>
-            <Text style={s.statLabel}>Places libres</Text>
-            <Text style={[s.statValue, { color: colors.green }]}>{state ? free : "—"}</Text>
-          </View>
-        </View>
-
-        <View style={s.barrierCard}>
-          <View style={s.barrierHeading}>
-            <View>
-              <Text style={s.barrierTitle}>Barrière</Text>
-              <Text style={s.barrierState}>{barrierLabels[barrier]}</Text>
+      <ScrollView keyboardShouldPersistTaps="handled">
+        <View
+          style={{
+            backgroundColor: "white",
+            borderBottomWidth: 1,
+            borderColor: "#dfe7f2",
+          }}
+        >
+          <View style={[s.page, s.row, { paddingVertical: 16 }]}>
+            <View style={s.inline}>
+              <View style={s.logo}>
+                <Icon name="parking" size={26} color="white" />
+              </View>
+              <Text style={[s.title, small && { fontSize: 18 }]}>
+                Smart Parking
+              </Text>
             </View>
-            <Icon name={isOpen ? "gate-open" : "gate"} size={24} color={colors.ink} />
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (admin) {
+                  send({ type: "logout" });
+                  setToken("");
+                  setShowAudit(false);
+                  setLogin(false);
+                  confirmEmergency(false);
+                } else setLogin(!login);
+              }}
+              style={s.secondary}
+            >
+              <Icon
+                name={admin ? "logout" : "shield-account-outline"}
+                size={19}
+                color={colors.ink}
+              />
+              <Text style={s.bold}>
+                {admin ? "Déconnexion" : login ? "Fermer" : "Admin"}
+              </Text>
+            </Pressable>
           </View>
-          {admin && <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canControl }}
-            disabled={!canControl}
-            onPress={toggleBarrier}
-            style={({ pressed }) => [s.openButton, !canControl && s.buttonDisabled, pressed && s.buttonPressed]}
-          >
-            <Text style={s.openButtonText}>{buttonLabel}</Text>
-            <Icon name={isOpen ? "lock-outline" : "lock-open-outline"} size={18} color="#FFFFFF" />
-          </Pressable>}
-          {admin && barrier === "CLOSED" && (
-            <View style={s.statsRow}>
-              {["SORTIE", "URGENCE"].map(reason => (
-                <Button key={reason} title={"Ouvrir · " + reason}
-                  onPress={() => send({ action: "OPEN", reason })} />
-              ))}
+        </View>
+        <View
+          style={[
+            s.page,
+            { paddingVertical: small ? 18 : 30, gap: small ? 14 : 20 },
+          ]}
+        >
+          {login && !admin && (
+            <View style={s.card}>
+              <Text style={s.barrierTitle}>Accès administrateur</Text>
+              <TextInput
+                secureTextEntry
+                value={token}
+                onChangeText={setToken}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="Jeton administrateur"
+                accessibilityLabel="Jeton administrateur"
+                onSubmitEditing={authenticate}
+                style={s.input}
+              />
+              <Pressable
+                accessibilityRole="button"
+                disabled={!token.trim() || connection !== "live"}
+                onPress={authenticate}
+                style={[
+                  s.openButton,
+                  (!token.trim() || connection !== "live") && s.buttonDisabled,
+                ]}
+              >
+                <Text style={s.openButtonText}>Se connecter</Text>
+              </Pressable>
             </View>
           )}
-          {!accessOnline && <Text style={s.barrierHint}>Nœud d’accès hors ligne</Text>}
-        </View>
-        <View style={s.barrierCard}>
-          <Text style={s.barrierTitle}>{admin ? "Administration" : "Vue client"}</Text>
-          {!admin ? (
-            <>
-              <TextInput secureTextEntry value={token} onChangeText={setToken}
-                autoCapitalize="none" autoCorrect={false} placeholder="Jeton administrateur"
-                accessibilityLabel="Jeton administrateur" style={{padding: 12, borderWidth: 1, borderRadius: 10, borderColor: "#bccbd2"}} />
-              <Button title="Accès admin" disabled={!token || connection !== "live"}
-                onPress={() => { send({type: "auth", token}); /*setToken("");*/ setShowAudit(false); }} />
-            </>
-          ) : (
-            <>
-              <Button title="Ouvrir Dashboard Analytics" 
-                      onPress={() => setShowDashboard(true)}/>
-              <Button title="Revenir au mode client" 
-              onPress={() => send({type: "logout"})} />
-              <Button title={showAudit ? "Actualiser le journal" : "Journal global"}
-                onPress={() => loadAudit(filter, source)} />
-              {showAudit && <>
-                <Text style={s.barrierTitle}>Type</Text>
-                <View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
-                  {["", "CONNEXION", "COUPURE", "TENTATIVE", "ERREUR", "ETAT"].map(t =>
-                    <Button key={t} title={t || "Tous"} color={filter === t ? colors.green : colors.muted}
-                      onPress={() => loadAudit(t, source)} />)}
+          {!!error && (
+            <View accessibilityRole="alert" style={s.errorBox}>
+              <Text style={{ color: colors.red }}>{error}</Text>
+            </View>
+          )}
+          <View style={s.row}>
+            <Text style={[s.title, small && { fontSize: 19 }]}>
+              Vue d’ensemble
+            </Text>
+            <View style={s.inline}>
+              <View
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: 5,
+                  backgroundColor: live ? "#0ca978" : colors.red,
+                }}
+              />
+              <Text style={[s.note, small && { fontSize: 12 }]}>
+                {connectionLabel}
+              </Text>
+            </View>
+          </View>
+          <View style={[s.hero, small && { padding: 20 }]}>
+            {!small && <Skyline />}
+            <Text style={s.eyebrow}>PLACES LIBRES</Text>
+            <View
+              style={{ flexDirection: "row", alignItems: "baseline", gap: 10 }}
+            >
+              <Text style={s.count}>{live && summary ? free : "—"}</Text>
+              <Text style={s.total}>/ {total}</Text>
+            </View>
+            <Text style={{ fontSize: 16, color: "#e5efff", fontWeight: "600" }}>
+              {!live || !summary
+                ? "En attente des capteurs"
+                : summary.full
+                  ? "Parking complet"
+                  : occupied +
+                    " occupée" +
+                    (occupied <= 1 ? "" : "s") +
+                    "   ·   " +
+                    summary.horsLigne +
+                    " hors ligne"}
+            </Text>
+          </View>
+          <Text style={s.barrierTitle}>État des places</Text>
+          <View style={{ flexDirection: "row", gap: small ? 10 : 20 }}>
+            {[1, 2].map((n) => (
+              <PlaceCard
+                key={n}
+                number={n}
+                spot={
+                  live ? state?.spots.find((p) => p.id === "P" + n) : undefined
+                }
+              />
+            ))}
+          </View>
+          <View style={s.card}>
+            <View style={s.row}>
+              <View style={s.inline}>
+                <Icon
+                  name={isOpen ? "boom-gate-up-outline" : "boom-gate-outline"}
+                  size={30}
+                  color={colors.blue}
+                />
+                <Text style={[s.barrierTitle, small && { fontSize: 16 }]}>
+                  Barrière d’accès
+                </Text>
+              </View>
+              <View style={s.badge}>
+                <Icon
+                  name={isOpen ? "lock-open-outline" : "lock-outline"}
+                  size={16}
+                  color={colors.ink}
+                />
+                <Text style={s.bold}>{barrierLabels[barrier]}</Text>
+              </View>
+            </View>
+            {admin && (
+              <View style={s.statsRow}>
+                <Action
+                  active
+                  icon={isOpen ? "lock-outline" : "lock-open-outline"}
+                  label={buttonLabel}
+                  disabled={!canControl}
+                  onPress={toggleBarrier}
+                />
+                {barrier === "CLOSED" && (
+                  <>
+                    <Action
+                      label="Ouvrir pour sortie"
+                      icon="exit-run"
+                      onPress={() => send({ action: "OPEN", reason: "SORTIE" })}
+                    />
+                    <Action
+                      label="Urgence"
+                      danger
+                      icon="alert-outline"
+                      onPress={() => confirmEmergency(true)}
+                    />
+                  </>
+                )}
+              </View>
+            )}
+            {admin && emergency && barrier === "CLOSED" && (
+              <View style={[s.errorBox, { gap: 12 }]}>
+                <Text style={s.bold}>
+                  Confirmer l’ouverture d’urgence de la barrière ?
+                </Text>
+                <View style={s.statsRow}>
+                  <Action
+                    label="Annuler"
+                    onPress={() => confirmEmergency(false)}
+                  />
+                  <Action
+                    danger
+                    label="Confirmer l’ouverture"
+                    onPress={() => {
+                      confirmEmergency(false);
+                      send({ action: "OPEN", reason: "URGENCE" });
+                    }}
+                  />
                 </View>
-                <Text style={s.barrierTitle}>Source</Text>
-                <View style={{flexDirection:"row",flexWrap:"wrap",gap:6}}>
-                  {["", "PC 1", "PC 2", "P1", "P2", "Acces", "Fog", "Broker", "Mobile", "Inconnu"].map(o =>
-                    <Button key={o} title={o || "Toutes"} color={source === o ? colors.green : colors.muted}
-                      onPress={() => loadAudit(filter, o)} />)}
+              </View>
+            )}
+            {!accessOnline && (
+              <Text style={s.note}>Nœud d’accès hors ligne</Text>
+            )}
+          </View>
+          {admin && (
+            <View style={s.card}>
+              <View style={s.row}>
+                <Text style={s.barrierTitle}>Administration</Text>
+                <Action
+                  icon="chart-box-outline"
+                  label="Statistiques et assistant"
+                  active
+                  onPress={() => setShowDashboard(true)}
+                />
+              </View>
+              <View
+                style={[
+                  s.row,
+                  { borderTopWidth: 1, borderColor: "#e3eaf3", paddingTop: 14 },
+                ]}
+              >
+                <View style={s.inline}>
+                  <Icon
+                    name="clipboard-text-clock-outline"
+                    color={colors.blue}
+                    size={22}
+                  />
+                  <Text style={s.bold}>Journal local</Text>
                 </View>
-                {!events.length && <Text>Aucun événement</Text>}
-                {events.map(e => <View key={e.id} style={{paddingVertical:8,borderTopWidth:1,borderColor:"#dce5ea"}}>
-                  <Text style={s.barrierTitle}>{e.detail.source} · {e.type} · {e.detail.result}</Text>
-                  <Text>{new Date(e.time).toLocaleString()} · {e.detail.object}</Text>
-                  <Text>{e.message}</Text>
-                </View>)}
-              </>}
-            </>
+                <View style={s.inline}>
+                  {showAudit && (
+                    <Action
+                      compact
+                      label="Actualiser"
+                      icon="refresh"
+                      onPress={() => loadAudit(filter, source)}
+                    />
+                  )}
+                  <Action
+                    compact
+                    label={showAudit ? "Masquer" : "Consulter"}
+                    icon={showAudit ? "chevron-up" : "chevron-down"}
+                    onPress={() =>
+                      showAudit
+                        ? setShowAudit(false)
+                        : loadAudit(filter, source)
+                    }
+                  />
+                </View>
+              </View>
+              {showAudit && (
+                <>
+                  <Filter
+                    label="Type"
+                    items={[
+                      "",
+                      "CONNEXION",
+                      "COUPURE",
+                      "TENTATIVE",
+                      "ERREUR",
+                      "ETAT",
+                    ]}
+                    value={filter}
+                    change={(t) => loadAudit(t, source)}
+                  />
+                  <Filter
+                    label="Source"
+                    items={[
+                      "",
+                      "PC 1",
+                      "PC 2",
+                      "P1",
+                      "P2",
+                      "Acces",
+                      "Fog",
+                      "Broker",
+                      "Mobile",
+                      "Inconnu",
+                    ]}
+                    value={source}
+                    change={(o) => loadAudit(filter, o)}
+                  />
+                  {events === null ? (
+                    <ActivityIndicator />
+                  ) : (
+                    <Feed
+                      key={filter + source}
+                      entries={events.map((e) => ({
+                        id: String(e.id),
+                        heading: e.detail.source + " · " + nameOf(e.type),
+                        status: e.detail.result || "",
+                        date: e.time,
+                        detail: e.detail.object,
+                        message: e.message,
+                      }))}
+                    />
+                  )}
+                </>
+              )}
+            </View>
           )}
         </View>
       </ScrollView>
-
     </SafeAreaView>
   );
 }

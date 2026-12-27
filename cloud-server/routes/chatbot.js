@@ -7,7 +7,7 @@ const adminAuth = require("../middleware/adminAuth");
 
 const {
     answerQuestion
-} = require("../services/chatbotService");
+} = require("../services/geminiService");
 
 router.use(adminAuth);
 

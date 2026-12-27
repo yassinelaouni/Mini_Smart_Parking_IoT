@@ -29,6 +29,11 @@ export type ParkingState = {
   };
 };
 function defaultServerUrl() {
+  if (Platform.OS === "web" && typeof window !== "undefined" &&
+      ["localhost", "127.0.0.1"].includes(window.location.hostname) &&
+      new URLSearchParams(window.location.search).get("mode") === "wokwi") {
+    return "http://127.0.0.1:3001";
+  }
   if (process.env.EXPO_PUBLIC_API_URL) return process.env.EXPO_PUBLIC_API_URL;
   if (Platform.OS === "web" && typeof window !== "undefined")
     return `http://${window.location.hostname}:3000`;
