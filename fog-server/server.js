@@ -1,3 +1,4 @@
+require("dotenv").config();
 const fs = require("node:fs");
 const path = require("node:path");
 const file = path.join(__dirname, "../mini-smart-parking/infra/private/accounts.json");

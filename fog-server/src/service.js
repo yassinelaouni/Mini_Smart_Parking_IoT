@@ -5,6 +5,7 @@ const { setupApi, fail } = require("./api");
 const mqtt = require("mqtt");
 const { WebSocketServer, WebSocket } = require("ws");
 const { createStore } = require("./store");
+const { startCloudWorker } = require("./cloud-worker");
 
 async function startServer(options = {}) {
   const config = {
@@ -22,10 +23,32 @@ async function startServer(options = {}) {
     ...options,
   };
   const store = await createStore(config.dbPath);
+  const stopCloudWorker = startCloudWorker(store);
+  /*
   function audit(source, type, message, result = "OK") {
     const objects = { P1: "capteur", P2: "capteur", Acces: "actionneur", Fog: "serveur Fog", Broker: "broker", Mobile: "client mobile" };
     store.add(type, message, { source, object: objects[source] || "objet non autorisé", result });
     console.info(source, type, result, message);
+  }
+  */
+  function audit(source, type, message, result = "OK", cloudData = {}) {
+       const objects = {
+        P1: "capteur",
+        P2: "capteur",
+        Acces: "actionneur",
+        Fog: "serveur Fog",
+        Broker: "broker",
+        Mobile: "client mobile"
+      };
+
+      store.add(type, message, {
+        source,
+        object: objects[source] || "objet non autorisé",
+        result,
+        cloudData
+      });
+
+      console.info(source, type, result, message);
   }
   const previousFog = store.list(1, "", "Fog")[0];
   if (previousFog?.type === "CONNEXION")
@@ -54,7 +77,7 @@ async function startServer(options = {}) {
     will: { topic: config.prefix + "/fog/state", payload: "offline", qos: 1, retain: true },
     protocolVersion: 4,
     reconnectPeriod: 1000,
-  });
+  }); //Auth Fog f  broker
   let closing = false;
   // 1. Compter les places pour le téléphone.
   function summary() {
@@ -122,10 +145,10 @@ async function startServer(options = {}) {
     const offline = data.etat === "HORS_LIGNE";
     const cm = data.distance;
     const valid = Number.isFinite(cm) && cm >= 2 && cm <= 400 &&
-      data.etat === (cm < 50 ? "OCCUPEE" : "LIBRE");
+      data.etat === (cm < 50 ? "OCCUPEE" : "LIBRE");//Validation De donnees
     if (offline ? cm !== null : !valid)
       return audit(spot.id, "ERREUR", "Mesure incohérente", "ANOMALIE");
-    if (valid && spot.etat !== "HORS_LIGNE" && spot.etat !== data.etat &&
+    if (valid && spot.etat !== "HORS_LIGNE" && spot.etat !== data.etat && // Anti-rebond
         Date.now() - Date.parse(spot.maj) < config.debounceMs)
       return audit(spot.id, "ERREUR", "Rebond ignoré", "ANOMALIE");
 
@@ -136,8 +159,28 @@ async function startServer(options = {}) {
     spot.distance = offline ? null : data.distance;
     spot.maj = new Date().toISOString();
     if (previous !== spot.etat) {
-      const type = offline ? "COUPURE" : previous === "HORS_LIGNE" ? "CONNEXION" : "ETAT";
-      audit(spot.id, type, spot.state);
+
+      const type = offline
+        ? "COUPURE"
+        : previous === "HORS_LIGNE"
+            ? "CONNEXION"
+            : "ETAT";
+
+      audit(
+        spot.id,
+        type,
+        spot.state,
+        "OK",
+        {
+            eventType: "ETAT",
+            placeId: spot.id,
+            value: {
+                etat: spot.etat,
+                distance: spot.distance,
+                occupation: summary().occupees
+            }
+        }
+      );
     }
     broadcast();
   }
@@ -153,8 +196,33 @@ async function startServer(options = {}) {
     access.online = data.online;
     access.barrier = data.barrier;
     access.lastSeen = new Date().toISOString();
+    /*
     if (previous !== access.barrier || wasOnline !== access.online)
       audit("Acces", !access.online ? "COUPURE" : wasOnline ? "ETAT" : "CONNEXION", access.barrier);
+    */
+    if (previous !== access.barrier || wasOnline !== access.online) {
+
+      const type = !access.online
+        ? "COUPURE"
+        : wasOnline
+            ? "ETAT"
+            : "CONNEXION";
+
+      audit(
+        "Acces",
+        type,
+        access.barrier,
+        "OK",
+        {
+            eventType: "BARRIER",
+            placeId: "ACCESS",
+            value: {
+                online: access.online,
+                barrier: access.barrier
+            }
+        }
+      );
+    }
     broadcast();
   }
 
@@ -180,8 +248,21 @@ async function startServer(options = {}) {
     spot.distance = null;
   }
 
+  function offlineSpot(id) {
+    return { eventType: "ETAT", placeId: id,
+      value: { etat: "HORS_LIGNE", distance: null, occupation: summary().occupees } };
+  }
+  function offlineAccess() {
+    return { eventType: "BARRIER", placeId: "ACCESS", value: { online: false, barrier: "INCONNUE" } };
+  }
+
   client.on("offline", () => {
-    for (const spot of spots) markOffline(spot);
+    for (const spot of spots) {
+      if (spot.etat === "HORS_LIGNE") continue;
+      markOffline(spot);
+      if (!closing) audit(spot.id, "COUPURE", `${spot.id} : broker perdu`, "OK", offlineSpot(spot.id));
+    }
+    if (access.online && !closing) audit("Acces", "COUPURE", "Accès : broker perdu", "OK", offlineAccess());
     access.online = false;
     access.barrier = "INCONNUE";
     if (!closing) {
@@ -220,16 +301,16 @@ async function startServer(options = {}) {
     const limit = Date.now() - config.staleMs;
     let changed = false;
     for (const spot of spots) {
-      if (spot.etat !== "HORS_LIGNE" && Date.parse(spot.maj) < limit) {
+      if (spot.etat !== "HORS_LIGNE" && Date.parse(spot.maj) < limit) { // Stale Detection
         markOffline(spot);
-        audit(spot.id, "COUPURE", `${spot.id} : capteur hors ligne`);
+        audit(spot.id, "COUPURE", `${spot.id} : capteur hors ligne`, "OK", offlineSpot(spot.id));
         changed = true;
       }
     }
     if (access.online && Date.parse(access.lastSeen) < limit) {
       access.online = false;
       access.barrier = "INCONNUE";
-      audit("Acces", "COUPURE", "Nœud accès hors ligne");
+      audit("Acces", "COUPURE", "Nœud accès hors ligne", "OK", offlineAccess());
       changed = true;
     }
     if (changed) broadcast();
@@ -266,6 +347,7 @@ async function startServer(options = {}) {
       await new Promise((resolve) => wss.close(resolve));
       await new Promise((resolve) => server.close(resolve));
       stopLogs();
+      stopCloudWorker();
       store.close();
     },
   };

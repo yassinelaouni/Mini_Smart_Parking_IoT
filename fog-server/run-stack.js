@@ -1,3 +1,4 @@
+require("dotenv").config();
 const { createBroker } = require("./broker");
 const { startServer } = require("./src/service");
 const { createSimulator } = require("./simulator");

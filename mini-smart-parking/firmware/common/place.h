@@ -50,7 +50,7 @@ void publishState() {
 
 // Une mesure hors plage indique un capteur indisponible.
 Etat classifyDistance(float cm) {
-  if (cm < 2 || cm > 400) return HORS_LIGNE;
+  if (cm < 2 || cm > 400) return HORS_LIGNE; //Validation W anti rebond
   if (cm < THRESHOLD_CM) return OCCUPEE;
   return LIBRE;
 }
@@ -66,7 +66,7 @@ bool updatePlace() {
   }
 
   if (measured != pending) {
-    pending = measured;
+    pending = measured; // W anti rebond 
     pendingCount = 0;
   }
   pendingCount++;

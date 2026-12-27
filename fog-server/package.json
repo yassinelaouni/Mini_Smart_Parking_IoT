@@ -19,6 +19,7 @@
   "dependencies": {
     "aedes": "0.51.3",
     "cors": "^2.8.5",
+    "dotenv": "^18.0.10",
     "express": "^4.21.2",
     "mqtt": "^5.10.4",
     "sql.js": "^1.13.0",

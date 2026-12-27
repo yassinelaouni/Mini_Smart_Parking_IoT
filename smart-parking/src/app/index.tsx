@@ -11,6 +11,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { type ParkingState, type Spot, useParking } from "../hooks/use-parking";
 
 import { colors, s } from "../../components/parking-styles";
+import AdminDashboard from "../components/AdminDashboard";
 
 function parkingStatus(live: boolean, summary?: ParkingState["summary"]) {
   if (!live || !summary || summary.horsLigne > 0)
@@ -41,7 +42,7 @@ export default function ParkingScreen() {
   const [filter, setFilter] = useState("");
   const [source, setSource] = useState("");
   const [showAudit, setShowAudit] = useState(false);
-
+  const [showDashboard, setShowDashboard] = useState(false);
   function loadAudit(type: string, origin: string) {
     setFilter(type);
     setSource(origin);
@@ -76,6 +77,16 @@ export default function ParkingScreen() {
   }
 
   const barrierLabels = { OPEN: "Ouverte", CLOSED: "Fermée", INCONNUE: "Inconnue" };
+  if (showDashboard && admin) {
+    return (
+        <SafeAreaView style={{ flex: 1 }}>
+            <AdminDashboard
+                token={token}
+                onBack={() => setShowDashboard(false)}
+            />
+        </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={s.safe}>
@@ -172,11 +183,14 @@ export default function ParkingScreen() {
                 autoCapitalize="none" autoCorrect={false} placeholder="Jeton administrateur"
                 accessibilityLabel="Jeton administrateur" style={{padding: 12, borderWidth: 1, borderRadius: 10, borderColor: "#bccbd2"}} />
               <Button title="Accès admin" disabled={!token || connection !== "live"}
-                onPress={() => { send({type: "auth", token}); setToken(""); setShowAudit(false); }} />
+                onPress={() => { send({type: "auth", token}); /*setToken("");*/ setShowAudit(false); }} />
             </>
           ) : (
             <>
-              <Button title="Revenir au mode client" onPress={() => send({type: "logout"})} />
+              <Button title="Ouvrir Dashboard Analytics" 
+                      onPress={() => setShowDashboard(true)}/>
+              <Button title="Revenir au mode client" 
+              onPress={() => send({type: "logout"})} />
               <Button title={showAudit ? "Actualiser le journal" : "Journal global"}
                 onPress={() => loadAudit(filter, source)} />
               {showAudit && <>

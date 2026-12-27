@@ -14,7 +14,7 @@ if (!fs.existsSync(file)) {
 const accounts = JSON.parse(fs.readFileSync(file));
 const passwd = process.env.MOSQUITTO_PASSWD || "C:/Program Files/mosquitto/mosquitto_passwd.exe";
 const folders = { P1: "places", P2: "places-p2", access: "access" };
-for (const name of ["P1", "P2", "access", "fog"]) {
+for (const name of ["P1", "P2", "access", "fog"]) { // Hna kytgenera pswd lkol whd 
   const args = name === "P1" ? ["-c", "-b"] : ["-b"];
   execFileSync(passwd, [...args, "private/passwd", name, accounts[name]]);
   if (folders[name]) {
