@@ -54,7 +54,7 @@ export type AuditEvent = {
 export function useParking() {
   const url = defaultServerUrl();
   const [admin, setAdmin] = useState(false);
-  const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [state, setState] = useState<ParkingState | null>(null);
   const [connection, setConnection] = useState<
     "connecting" | "live" | "offline"
@@ -130,6 +130,7 @@ export function useParking() {
       return;
     }
     setError("");
+    if (data.type === "audit") setEvents(null);
     socket.send(JSON.stringify(data));
     if (data.type === "logout") {
       setAdmin(false);
@@ -137,5 +138,13 @@ export function useParking() {
     }
   }
 
-  return { state, connection, error, admin, events, send };
+  return {
+    state,
+    connection,
+    error,
+    admin,
+    events,
+    send,
+    clearError: () => setError(""),
+  };
 }

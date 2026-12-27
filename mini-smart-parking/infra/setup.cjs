@@ -4,7 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 process.chdir(__dirname);
 fs.mkdirSync("private", { recursive: true });
-const file = "private/accounts.json";
+const file = "private/accounts.json"; 
 if (!fs.existsSync(file)) {
   const accounts = {};
   for (const name of ["P1", "P2", "access", "fog", "admin"])

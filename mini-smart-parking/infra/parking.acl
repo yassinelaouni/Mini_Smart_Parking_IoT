@@ -16,4 +16,4 @@ topic read parking/17/access/state
 topic read parking/17/access/rejection
 topic write parking/17/access/command
 topic write parking/17/fog/state
-topic read $SYS/broker/log/+
+topic read $SYS/broker/log/+ 
