@@ -1,13 +1,5 @@
-﻿const path = require("node:path");
 const { answerQuestion: local } = require("./chatbotService");
 const Event = require("../models/Event");
-
-if (!process.env.GEMINI_API_KEY && process.env.LOCALAPPDATA) {
-  require("dotenv").config({
-    path: path.join(process.env.LOCALAPPDATA, "ParkingMongo", "gemini.env"),
-    quiet: true
-  });
-}
 
 const model = process.env.GEMINI_MODEL || "gemini-3.1-flash-lite";
 const topics = ["activité", "refus", "coupures", "flapping"];
